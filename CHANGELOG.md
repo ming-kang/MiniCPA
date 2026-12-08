@@ -4,6 +4,8 @@ This file records MiniCPA npm releases beginning with 0.1.3. Earlier repository 
 
 ## [Unreleased]
 
+## [0.5.3] - 2026-12-08
+
 ### Changed
 
 - Defer loading `undici`, `cross-spawn`, `tar`, `yauzl`, and command-only modules until needed, and use built-in `node:http` / `node:https` for readiness probes so read-only and lifecycle commands start noticeably faster.
