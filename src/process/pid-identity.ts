@@ -118,20 +118,6 @@ async function probeProcessFacts(
   return { identityFacts: { kind: "executable" } };
 }
 
-let cachedLinuxBootId: string | undefined;
-
-function readLinuxBootId(): string {
-  if (cachedLinuxBootId !== undefined) return cachedLinuxBootId;
-  let bootId = "boot";
-  try {
-    bootId = fs.readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim() || bootId;
-  } catch {
-    /* best-effort */
-  }
-  cachedLinuxBootId = bootId;
-  return bootId;
-}
-
 export async function readProcessStartMarker(pid: number): Promise<string | undefined> {
   if (!Number.isInteger(pid) || pid <= 0) return undefined;
   try {
@@ -145,7 +131,13 @@ export async function readProcessStartMarker(pid: number): Promise<string | unde
         .split(/\s+/);
       const startTicks = fields[19]; // proc(5) field 22; fields starts at field 3.
       if (!startTicks || !/^\d+$/.test(startTicks)) return undefined;
-      return `${readLinuxBootId()}:${startTicks}`;
+      let bootId = "boot";
+      try {
+        bootId = fs.readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim() || bootId;
+      } catch {
+        /* best-effort */
+      }
+      return `${bootId}:${startTicks}`;
     }
     if (process.platform === "win32") {
       return (await readWindowsProcess(pid)).startMarker;
