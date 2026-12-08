@@ -226,6 +226,18 @@ describe("extractArchive (tar)", () => {
       /exceeds extraction size limit/,
     );
   });
+
+  it("rejects a nested gzip stream instead of decompressing it outside the byte budget", async () => {
+    const fixture = tempDir("minicpa-tar-src-");
+    fs.writeFileSync(path.join(fixture, executableName()), "tar-binary");
+    const inner = path.join(tempDir("minicpa-tar-"), "inner.tar.gz");
+    await tar.c({ gzip: true, file: inner, cwd: fixture }, [executableName()]);
+    const outer = path.join(tempDir("minicpa-tar-"), "outer.tar.gz");
+    fs.writeFileSync(outer, zlib.gzipSync(fs.readFileSync(inner)));
+
+    const dest = tempDir("minicpa-extract-");
+    await assert.rejects(() => extractArchive(outer, dest), /nested compressed archive/);
+  });
 });
 
 describe("findSafeExtractedExecutable", () => {

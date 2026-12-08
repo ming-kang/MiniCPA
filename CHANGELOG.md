@@ -16,6 +16,10 @@ This file records MiniCPA npm releases beginning with 0.1.3. Earlier repository 
 - Overlap `checksums.txt` fetches and streaming SHA-256 verification with binary downloads during `cpa update`, run pre-commit running/version checks in parallel, and reuse the freshly verified process snapshot when stopping CLIProxyAPI under the same lock.
 - Speed up `cpa logs` tailing with native backward newline scanning and batch multi-file `cpa logs -f` output writes.
 
+### Security
+
+- Upgrade `cross-spawn` to `^7.1.2` and `tar` to `^8.1.5` to remediate upstream security advisories and drop transitive archive extraction dependencies.
+
 ## [0.5.2] - 2026-11-25
 
 ### Changed

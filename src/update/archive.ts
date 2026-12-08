@@ -1,14 +1,77 @@
 import fs from "node:fs";
 import path from "node:path";
-import { Transform } from "node:stream";
-import { pipeline } from "node:stream/promises";
 import { createGunzip } from "node:zlib";
-import type { ReadEntry } from "tar";
 import { executableName } from "../paths.js";
 
 const MAX_EXTRACTED_BYTES = 512 * 1024 * 1024;
 const MAX_ARCHIVE_ENTRIES = 10_000;
 const MAX_PATH_DEPTH = 32;
+
+function isNestedCompressedHeader(head: Uint8Array): boolean {
+  return (
+    (head.length >= 2 && head[0] === 0x1f && head[1] === 0x8b) ||
+    (head.length >= 4 &&
+      head[0] === 0x28 &&
+      head[1] === 0xb5 &&
+      head[2] === 0x2f &&
+      head[3] === 0xfd)
+  );
+}
+
+async function* readGunzippedBounded(
+  archivePath: string,
+  maxUnpackedBytes: number,
+): AsyncGenerator<Buffer, void, void> {
+  const source = fs.createReadStream(archivePath, { highWaterMark: 256 * 1024 });
+  const gunzip = createGunzip({ chunkSize: 128 * 1024 });
+  const onSourceError = (err: Error) => {
+    gunzip.destroy(err);
+  };
+  source.on("error", onSourceError);
+  source.pipe(gunzip);
+  let unpackedBytes = 0;
+  const header = Buffer.allocUnsafe(4);
+  let headerBytes = 0;
+  let checkedHeader = false;
+  try {
+    for await (const chunk of gunzip as AsyncIterable<Buffer>) {
+      if (!checkedHeader) {
+        const take = Math.min(4 - headerBytes, chunk.length);
+        chunk.copy(header, headerBytes, 0, take);
+        headerBytes += take;
+        if (headerBytes >= 4) {
+          checkedHeader = true;
+          if (isNestedCompressedHeader(header)) {
+            throw new Error("Unsupported nested compressed archive");
+          }
+        }
+      }
+      unpackedBytes += chunk.length;
+      if (unpackedBytes > maxUnpackedBytes) {
+        throw new Error("Archive exceeds decompressed size limit");
+      }
+      yield chunk;
+    }
+    if (
+      !checkedHeader &&
+      headerBytes >= 2 &&
+      isNestedCompressedHeader(header.subarray(0, headerBytes))
+    ) {
+      throw new Error("Unsupported nested compressed archive");
+    }
+  } finally {
+    source.off("error", onSourceError);
+    source.unpipe(gunzip);
+    const closed = source.closed
+      ? undefined
+      : new Promise<void>((resolve) => {
+          source.once("close", resolve);
+        });
+    source.destroy();
+    gunzip.destroy();
+    if (closed) await closed;
+  }
+}
 
 function isPathInsideDirectory(candidate: string, directory: string): boolean {
   const relative = path.relative(path.resolve(directory), path.resolve(candidate));
@@ -65,55 +128,32 @@ export async function extractArchive(
     throw new Error(`Unsupported archive: ${archivePath}`);
   }
 
-  const { Unpack } = await import("tar");
+  const { extract } = await import("tar");
+  const maxUnpackedBytes = options?.maxUnpackedBytes ?? maxBytes + 16 * 1024 * 1024;
   let entries = 0;
   let selectedBytes = 0;
-  const unpack = new Unpack({
+  await extract({
+    input: readGunzippedBounded(archivePath, maxUnpackedBytes),
     cwd: destDir,
     maxDepth: maxPathDepth,
     filter: (entryPath, entry) => {
       const normalized = entryPath.replace(/\\/g, "/");
-      let error: string | undefined;
-      if (++entries > maxEntries) error = "Archive exceeds entry count limit";
-      else if (normalized.split("/").filter(Boolean).length > maxPathDepth)
-        error = "Archive exceeds path depth limit";
-      if (error) {
-        // abort emits a handled stream error; throwing from a tar filter does not.
-        unpack.abort(new Error(error));
+      if (++entries > maxEntries) throw new Error("Archive exceeds entry count limit");
+      if (normalized.split("/").filter(Boolean).length > maxPathDepth) {
+        throw new Error("Archive exceeds path depth limit");
+      }
+      const type = entry.type;
+      if (isUnsafeArchiveEntryName(entryPath) || type === "SymbolicLink" || type === "Link") {
         return false;
       }
-      const type = (entry as ReadEntry).type;
-      if (isUnsafeArchiveEntryName(entryPath) || type === "SymbolicLink" || type === "Link")
-        return false;
       if (type === "Directory") return true;
       if (path.posix.basename(normalized) !== name) return false;
       selectedBytes += entry.size;
       if (selectedBytes > maxBytes) {
-        unpack.abort(new Error(`${name} in ${archivePath} exceeds extraction size limit`));
-        return false;
+        throw new Error(`${name} in ${archivePath} exceeds extraction size limit`);
       }
       return type === "File" || type === "OldFile";
     },
   });
-  // Bound the actual decompressed stream, including entries we do not extract.
-  const maxUnpackedBytes = options?.maxUnpackedBytes ?? maxBytes + 16 * 1024 * 1024;
-  let unpackedBytes = 0;
-  const limit = new Transform({
-    transform(chunk: Buffer, _encoding, callback) {
-      unpackedBytes += chunk.length;
-      callback(
-        unpackedBytes > maxUnpackedBytes
-          ? new Error("Archive exceeds decompressed size limit")
-          : null,
-        chunk,
-      );
-    },
-  });
-  await pipeline(
-    fs.createReadStream(archivePath, { highWaterMark: 256 * 1024 }),
-    createGunzip({ chunkSize: 128 * 1024 }),
-    limit,
-    unpack,
-  );
   return findSafeExtractedExecutable(destDir, name);
 }
