@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { Readable, Transform } from "node:stream";
@@ -21,6 +22,7 @@ export type DownloadOptions = {
     totalBytes: number;
     done: boolean;
   }) => void;
+  onSha256?: (digest: string) => void;
 };
 
 export async function downloadToFile(
@@ -73,6 +75,7 @@ export async function downloadToFile(
   }
   let received = 0;
   const onProgress = options?.onProgress;
+  const hash = options?.onSha256 ? crypto.createHash("sha256") : undefined;
 
   const nodeBody = Readable.fromWeb(res.body as import("node:stream/web").ReadableStream);
   let lastChunkAt = Date.now();
@@ -85,6 +88,7 @@ export async function downloadToFile(
         callback(new RangeError(`Download exceeds ${formatBytes(maxBytes)} limit: ${label}`));
         return;
       }
+      hash?.update(chunk);
       onProgress?.({ label, receivedBytes: received, totalBytes: total, done: false });
       callback(null, chunk);
     },
@@ -103,7 +107,7 @@ export async function downloadToFile(
   stallTimer.unref?.();
 
   try {
-    await pipeline(nodeBody, limiter, fs.createWriteStream(dest));
+    await pipeline(nodeBody, limiter, fs.createWriteStream(dest, { highWaterMark: 256 * 1024 }));
   } catch (err) {
     try {
       fs.unlinkSync(dest);
@@ -126,4 +130,5 @@ export async function downloadToFile(
     }
     throw new Error(`Download failed (empty file): ${label}`);
   }
+  if (hash) options?.onSha256?.(hash.digest("hex"));
 }

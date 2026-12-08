@@ -4,7 +4,7 @@ import path from "node:path";
 import { type CommandResult, runCommand } from "../process/runtime.js";
 import { buildCredentialSafeChildEnv } from "../process/child-env.js";
 import { errnoCode } from "../util.js";
-import { MINICPA_PACKAGE_NAME, parsePackageManifest } from "./minicpa-release.js";
+import { MINICPA_PACKAGE_NAME, parsePackageManifest } from "./package-manifest.js";
 
 export type SupportedNpmGlobalInstall = {
   supported: true;
@@ -357,19 +357,24 @@ export async function detectNpmGlobalInstall(
       { path: api.join(layout.globalRoot, ".pnpm"), reason: "other-package-manager" },
       { path: api.join(expectedPackageRoot, ".git"), reason: "source-install" },
     ];
-    for (const marker of markers) {
-      if (await pathExists(marker.path, fileSystem)) {
-        return unsupported(
-          marker.reason,
-          `Refusing an ambiguous project or non-npm global prefix (${marker.path}).`,
-        );
-      }
+    const markerHits = await Promise.all(
+      markers.map((marker) => pathExists(marker.path, fileSystem)),
+    );
+    const hitIndex = markerHits.findIndex(Boolean);
+    if (hitIndex !== -1) {
+      const marker = markers[hitIndex]!;
+      return unsupported(
+        marker.reason,
+        `Refusing an ambiguous project or non-npm global prefix (${marker.path}).`,
+      );
     }
 
     if (options.requireWritable !== false) {
-      await fileSystem.access(layout.prefix, constants.W_OK);
-      await fileSystem.access(layout.globalRoot, constants.W_OK);
-      await fileSystem.access(expectedPackageRoot, constants.W_OK);
+      await Promise.all([
+        fileSystem.access(layout.prefix, constants.W_OK),
+        fileSystem.access(layout.globalRoot, constants.W_OK),
+        fileSystem.access(expectedPackageRoot, constants.W_OK),
+      ]);
     }
   } catch (error) {
     if (

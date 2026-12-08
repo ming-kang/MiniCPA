@@ -11,7 +11,7 @@ export function readLogChunk(
 ): { data: Buffer; next: number } {
   const length = Math.max(0, maxBytes);
   if (length === 0) return { data: Buffer.alloc(0), next: pos };
-  const buffer = Buffer.alloc(length);
+  const buffer = Buffer.allocUnsafe(length);
   const fd = typeof file === "number" ? file : fs.openSync(file, "r");
   try {
     const count = fs.readSync(fd, buffer, 0, length, pos);
@@ -60,9 +60,13 @@ async function writeLines(
 ): Promise<void> {
   const lines = `${state.pendingLine}${text}`.split("\n");
   state.pendingLine = lines.pop() ?? "";
-  for (const raw of lines) {
-    const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
-    await write(`${prefix}${line}\n`);
+  if (lines.length > 0) {
+    const out: string[] = [];
+    for (const raw of lines) {
+      const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
+      out.push(`${prefix}${line}\n`);
+    }
+    await write(out.join(""));
   }
   if (state.pendingLine.length >= MAX_PENDING_CHARACTERS) {
     // Retain a possible CR until the next chunk determines whether it is CRLF.

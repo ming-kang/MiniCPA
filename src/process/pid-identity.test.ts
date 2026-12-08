@@ -9,6 +9,7 @@ import {
   imageMatchesExpectedExe,
   inspectProcessIdentity,
   isTaggedStartMarker,
+  parseDarwinProcessLine,
   readProcessStartMarker,
 } from "./pid-identity.js";
 
@@ -152,6 +153,26 @@ describe("classifyDarwinComm", () => {
   it("reports empty output as mismatch", () => {
     assert.equal(classifyDarwinComm("", expected), "mismatch");
     assert.equal(classifyDarwinComm("   \n", expected), "mismatch");
+  });
+});
+
+describe("parseDarwinProcessLine", () => {
+  it("extracts lstart and a spaced executable path from one ps line", () => {
+    const exe = "/Users/asterin/Library/Application Support/MiniCPA/instance/cli-proxy-api";
+    const parsed = parseDarwinProcessLine(`Mon Jul  6 03:01:00 2026 ${exe}\n`);
+    assert.equal(parsed.startMarker, `lstart-utc:${Date.UTC(2026, 6, 6, 3, 1, 0) / 1000}`);
+    assert.deepEqual(parsed.identityFacts, { kind: "comm", comm: exe });
+    assert.equal(classifyIdentity(parsed.identityFacts, exe), "match");
+  });
+
+  it("handles empty output as mismatch and unparseable output as unknown", () => {
+    const empty = parseDarwinProcessLine("  \n");
+    assert.equal(empty.startMarker, undefined);
+    assert.equal(classifyIdentity(empty.identityFacts, "/opt/cpa"), "mismatch");
+
+    const malformed = parseDarwinProcessLine("unexpected ps header\n");
+    assert.equal(malformed.startMarker, undefined);
+    assert.equal(classifyIdentity(malformed.identityFacts, "/opt/cpa"), "unknown");
   });
 });
 

@@ -1,17 +1,22 @@
+import type {
+  EnvHttpProxyAgent,
+  RequestInit as UndiciRequestInit,
+  Response as UndiciResponse,
+} from "undici";
 import { NetworkError, PROXY_URL_ENV_KEYS, formatNetworkError } from "./network-error.js";
 export { NetworkError, formatNetworkError, hasProxyEnvConfigured } from "./network-error.js";
-import {
-  EnvHttpProxyAgent,
-  fetch as undiciFetch,
-  type RequestInit as UndiciRequestInit,
-  type Response as UndiciResponse,
-} from "undici";
 import { errnoCode, formatBytes, sleep } from "./util.js";
 
 const PROXY_ENV_KEYS = [...PROXY_URL_ENV_KEYS, "NO_PROXY", "no_proxy"] as const;
 
+let undiciModule: Promise<typeof import("undici")> | undefined;
 let sharedProxyAgent: EnvHttpProxyAgent | undefined;
 let sharedProxySignature: string | undefined;
+
+function loadUndici(): Promise<typeof import("undici")> {
+  undiciModule ??= import("undici");
+  return undiciModule;
+}
 
 function proxyEnvSignature(env: NodeJS.ProcessEnv = process.env): string {
   return PROXY_ENV_KEYS.map((key) => `${key}=${env[key] ?? ""}`).join("\n");
@@ -29,22 +34,25 @@ function applicableAllProxy(env: NodeJS.ProcessEnv = process.env): string | unde
   }
 }
 
-function createProxyAgent(env: NodeJS.ProcessEnv = process.env): EnvHttpProxyAgent {
+function createProxyAgent(
+  ProxyAgentClass: typeof EnvHttpProxyAgent,
+  env: NodeJS.ProcessEnv = process.env,
+): EnvHttpProxyAgent {
   const allProxy = applicableAllProxy(env);
   // undici's EnvHttpProxyAgent reads HTTP(S)_PROXY / NO_PROXY (any case) itself but
   // ignores ALL_PROXY entirely, so fill it in as the fallback for both schemes.
-  if (!allProxy) return new EnvHttpProxyAgent();
-  return new EnvHttpProxyAgent({
+  if (!allProxy) return new ProxyAgentClass();
+  return new ProxyAgentClass({
     httpProxy: env.http_proxy ?? env.HTTP_PROXY ?? allProxy,
     httpsProxy: env.https_proxy ?? env.HTTPS_PROXY ?? allProxy,
   });
 }
 
-function getProxyAgent(): EnvHttpProxyAgent {
+function getProxyAgent(ProxyAgentClass: typeof EnvHttpProxyAgent): EnvHttpProxyAgent {
   const signature = proxyEnvSignature();
   if (!sharedProxyAgent || sharedProxySignature !== signature) {
     // Drop previous agent so active in-flight requests can finish without abrupt closure.
-    sharedProxyAgent = createProxyAgent();
+    sharedProxyAgent = createProxyAgent(ProxyAgentClass);
     sharedProxySignature = signature;
   }
   return sharedProxyAgent;
@@ -117,9 +125,10 @@ export async function readHttpTextBounded(
       bytes += value.byteLength;
       if (bytes > maxBytes)
         throw new RangeError(`${label} exceeds the ${formatBytes(maxBytes)} size limit`);
-      chunks.push(Buffer.from(value));
+      chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength));
     }
-    return Buffer.concat(chunks, bytes).toString("utf8");
+    const combined = chunks.length === 1 ? chunks[0]! : Buffer.concat(chunks, bytes);
+    return combined.toString("utf8");
   } finally {
     await reader.cancel().catch(() => {});
     reader.releaseLock();
@@ -187,11 +196,13 @@ export async function httpFetch(
   const minDelayMs = retry?.minDelayMs ?? 400;
   const maxDelayMs = retry?.maxDelayMs ?? 8_000;
 
+  const { EnvHttpProxyAgent: ProxyAgentClass, fetch: undiciFetch } = await loadUndici();
+
   for (let attempt = 0; ; attempt++) {
     try {
       const res = await undiciFetch(input, {
         ...init,
-        dispatcher: getProxyAgent(),
+        dispatcher: getProxyAgent(ProxyAgentClass),
       });
       if (attempt < retries && isRetryableHttpStatus(res.status)) {
         // Cancel instead of draining: a misbehaving proxy can attach an

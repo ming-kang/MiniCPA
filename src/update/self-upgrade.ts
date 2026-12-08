@@ -1,7 +1,6 @@
-import type { SpawnOptions } from "node:child_process";
+import { spawn as nodeSpawn, type SpawnOptions } from "node:child_process";
 import * as fs from "node:fs/promises";
 import path from "node:path";
-import spawn from "cross-spawn";
 import { buildCredentialSafeChildEnv } from "../process/child-env.js";
 import { errnoCode } from "../util.js";
 import {
@@ -68,13 +67,23 @@ ${manualRetryCommand(detection, retryVersion)}`,
   );
 }
 
+async function resolveSpawnCommand(
+  npmCommand: SupportedNpmGlobalInstall["npmCommand"],
+  override?: SpawnCommand,
+): Promise<SpawnCommand> {
+  if (override) return override;
+  if (npmCommand === "npm" && process.platform !== "win32") return nodeSpawn as SpawnCommand;
+  const mod = (await import("cross-spawn")) as unknown as { default?: SpawnCommand };
+  return mod.default ?? (mod as unknown as SpawnCommand);
+}
+
 export async function executeMinicpaUpgrade(
   detection: SupportedNpmGlobalInstall,
   version: string,
   dependencies: Partial<SelfUpgradeInstallDependencies> = {},
 ): Promise<void> {
   assertExactSemver(version, "Refusing non-canonical MiniCPA version");
-  const spawnCommand = dependencies.spawn ?? (spawn as SpawnCommand);
+  const spawnCommand = await resolveSpawnCommand(detection.npmCommand, dependencies.spawn);
   const readFile = dependencies.readFile ?? fs.readFile;
   const env = dependencies.env ?? process.env;
 

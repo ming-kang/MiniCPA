@@ -33,11 +33,11 @@ import { silentUpdateReporter, type UpdateReporter } from "./reporter.js";
 
 const MAX_BINARY_ARCHIVE_BYTES = 512 * 1024 * 1024;
 
-export async function verifyArchiveChecksum(
+function assertExpectedChecksum(
   checksums: Map<string, string>,
   archivePath: string,
   archiveName: string,
-): Promise<void> {
+): string {
   if (checksums.size === 0)
     throw new Error("No checksums available (use --insecure to skip integrity check)");
   const keys = [archiveName, path.basename(archivePath)];
@@ -47,6 +47,25 @@ export async function verifyArchiveChecksum(
       `No checksum entry for archive ${archiveName} (tried: ${keys.join(", ")}). Use --insecure to skip.`,
     );
   }
+  return expected;
+}
+
+function assertDigestMatches(
+  checksums: Map<string, string>,
+  archivePath: string,
+  archiveName: string,
+  digest: string,
+): void {
+  const expected = assertExpectedChecksum(checksums, archivePath, archiveName);
+  if (digest !== expected) throw new Error(`Checksum mismatch for ${archiveName}`);
+}
+
+export async function verifyArchiveChecksum(
+  checksums: Map<string, string>,
+  archivePath: string,
+  archiveName: string,
+): Promise<void> {
+  const expected = assertExpectedChecksum(checksums, archivePath, archiveName);
   if ((await sha256File(archivePath)) !== expected)
     throw new Error(`Checksum mismatch for ${archiveName}`);
 }
@@ -77,17 +96,26 @@ async function downloadFirstAvailableAsset(
   downloadDir: string,
   reporter: UpdateReporter,
   download: typeof downloadToFile,
-): Promise<{ picked: CpaReleaseAsset; archivePath: string }> {
+  computeSha256: boolean,
+): Promise<{ picked: CpaReleaseAsset; archivePath: string; sha256?: string }> {
   let lastError: HttpStatusError | undefined;
   for (const picked of candidates) {
     const archivePath = path.join(downloadDir, picked.assetName);
+    let sha256: string | undefined;
     try {
       await download(picked.url, archivePath, {
         label: picked.assetName,
         maxBytes: MAX_BINARY_ARCHIVE_BYTES,
         onProgress: (event) => reporter.progress?.(event),
+        ...(computeSha256
+          ? {
+              onSha256: (digest) => {
+                sha256 = digest;
+              },
+            }
+          : {}),
       });
-      return { picked, archivePath };
+      return { picked, archivePath, sha256 };
     } catch (error) {
       if (!(error instanceof HttpStatusError) || error.status !== 404) throw error;
       lastError = error;
@@ -119,12 +147,21 @@ export async function updateBinary(
   };
   return withMiniCpaUpdateLock("update", async () => {
     await cleanupPreviousUpdateOperations();
-    const cleanup = await cleanupTempFiles({ maxEntries: 32 });
-    for (const failure of cleanup.failures) reporter.warn(`Warning: could not remove ${failure}`);
     const initialVersion = recordedVersion(home);
-    const discovered = options?.version
-      ? await deps.fetchCpaReleaseByTag(options.version)
-      : await deps.fetchLatestRelease(CPA_REPO);
+    const cleanupPromise = cleanupTempFiles({ maxEntries: 32 });
+    let discovered: Awaited<ReturnType<typeof deps.fetchLatestRelease>>;
+    try {
+      discovered = options?.version
+        ? await deps.fetchCpaReleaseByTag(options.version)
+        : await deps.fetchLatestRelease(CPA_REPO);
+    } finally {
+      const cleanup = await cleanupPromise.catch(() => undefined);
+      if (cleanup) {
+        for (const failure of cleanup.failures) {
+          reporter.warn(`Warning: could not remove ${failure}`);
+        }
+      }
+    }
     const targetVersion = normalizeTagVersion(discovered.tag);
     const maySkip = !options?.version && !options?.force;
 
@@ -151,18 +188,24 @@ export async function updateBinary(
     const operation = miniCpaTempOperationDir();
     const transaction = new RuntimeBinaryTransaction(home);
     try {
-      const { picked, archivePath } = await downloadFirstAvailableAsset(
+      const checksumsPromise = options?.insecure
+        ? undefined
+        : deps.fetchChecksums(checksumUrl).then(
+            (value) => ({ ok: true as const, value }),
+            (error: unknown) => ({ ok: false as const, error }),
+          );
+      const { picked, archivePath, sha256 } = await downloadFirstAvailableAsset(
         candidates,
         operation,
         reporter,
         deps.downloadToFile,
+        !options?.insecure,
       );
-      if (!options?.insecure) {
-        await verifyArchiveChecksum(
-          await deps.fetchChecksums(checksumUrl),
-          archivePath,
-          picked.assetName,
-        );
+      if (checksumsPromise) {
+        const fetched = await checksumsPromise;
+        if (!fetched.ok) throw fetched.error;
+        if (sha256) assertDigestMatches(fetched.value, archivePath, picked.assetName, sha256);
+        else await verifyArchiveChecksum(fetched.value, archivePath, picked.assetName);
       } else {
         reporter.warn("Warning: --insecure skips archive integrity verification");
       }
@@ -170,8 +213,10 @@ export async function updateBinary(
       transaction.prepare(extractedExe);
 
       return await withMiniCpaLock("update", async () => {
-        const wasRunning = !!(await deps.resolveRunning(home));
-        const currentVersion = await deps.readCurrentRuntimeVersion(home);
+        const [running, currentVersion] = await Promise.all([
+          deps.resolveRunning(home),
+          deps.readCurrentRuntimeVersion(home),
+        ]);
         if (maySkip && currentVersion === version) {
           return { version, previousVersion: currentVersion, skipped: true, restarted: false };
         }
@@ -179,7 +224,8 @@ export async function updateBinary(
           home,
           {
             version,
-            wasRunning,
+            wasRunning: Boolean(running),
+            running,
             currentVersion,
             transaction,
           },

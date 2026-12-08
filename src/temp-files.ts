@@ -19,17 +19,24 @@ export async function cleanupPreviousUpdateOperations(): Promise<void> {
   if (fs.lstatSync(directory).isSymbolicLink()) {
     throw new Error(`Refusing symlinked update operations directory: ${directory}`);
   }
-  for (const entry of entries(directory)) {
-    const file = path.join(directory, entry.name);
-    try {
-      await fs.promises.rm(file, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
-    } catch (error) {
-      throw new Error(
-        `Could not clear previous update operation ${file}. Close programs using staging files and retry.`,
-        { cause: error },
-      );
-    }
-  }
+  const pending = [...entries(directory)].map((entry) => path.join(directory, entry.name));
+  await Promise.all(
+    pending.map(async (file) => {
+      try {
+        await fs.promises.rm(file, {
+          recursive: true,
+          force: true,
+          maxRetries: 3,
+          retryDelay: 100,
+        });
+      } catch (error) {
+        throw new Error(
+          `Could not clear previous update operation ${file}. Close programs using staging files and retry.`,
+          { cause: error },
+        );
+      }
+    }),
+  );
 }
 
 function* entries(directory: string): Generator<fs.Dirent> {
@@ -72,6 +79,7 @@ export async function cleanupTempFiles(options?: {
   if (!fs.existsSync(root)) return result;
   const cutoff = Date.now() - (options?.minAgeMs ?? TEMP_MIN_AGE_MS);
   let examined = 0;
+  const expired: string[] = [];
   for (const file of cleanupCandidates(root)) {
     if (examined++ >= (options?.maxEntries ?? Infinity)) break;
     let stat: fs.Stats;
@@ -86,13 +94,18 @@ export async function cleanupTempFiles(options?: {
       result.recent++;
       continue;
     }
-    try {
-      await fs.promises.rm(file, { recursive: true, force: true });
-      result.removed++;
-    } catch (error) {
-      result.failures.push(`${file}: ${error instanceof Error ? error.message : String(error)}`);
-    }
+    expired.push(file);
   }
+  await Promise.all(
+    expired.map(async (file) => {
+      try {
+        await fs.promises.rm(file, { recursive: true, force: true });
+        result.removed++;
+      } catch (error) {
+        result.failures.push(`${file}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }),
+  );
   for (const directory of [path.join(root, "downloads"), path.join(root, "operations"), root]) {
     try {
       await fs.promises.rmdir(directory);

@@ -27,10 +27,19 @@ export async function runPowerShell(
     const remaining = deadline - Date.now();
     if (remaining <= 0) break;
     try {
-      const result = await run(shell, ["-NoProfile", "-NonInteractive", "-Command", script], {
-        timeoutMs: remaining,
-        env: options.env,
-      });
+      const result = await run(
+        shell,
+        ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script],
+        {
+          timeoutMs: remaining,
+          env: {
+            POWERSHELL_UPDATECHECK: "Off",
+            POWERSHELL_TELEMETRY_OPTOUT: "1",
+            DOTNET_EnableDiagnostics: "0",
+            ...options.env,
+          },
+        },
+      );
       preferredShell = shell;
       return result;
     } catch (error) {
@@ -49,11 +58,11 @@ export async function readWindowsProcess(
   if (!Number.isSafeInteger(pid) || pid <= 0) return {};
   const script = [
     "$ErrorActionPreference = 'Stop'",
-    `$p = Get-Process -Id ${pid}`,
-    "$marker = $null; $exe = $null",
-    "try { $marker = [string]$p.StartTime.ToUniversalTime().Ticks } catch {}",
-    "try { if ($p.Path) { $exe = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($p.Path)) } } catch {}",
-    "[Console]::Out.Write((ConvertTo-Json @{ marker = $marker; exe = $exe } -Compress))",
+    `$p = [Diagnostics.Process]::GetProcessById(${pid})`,
+    "$m = 'null'; $e = 'null'; $q = [char]34",
+    "try { $m = $q + $p.StartTime.ToUniversalTime().Ticks + $q } catch {}",
+    "try { $x = $p.MainModule.FileName; if ($x) { $e = $q + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($x)) + $q } } catch {}",
+    "[Console]::Out.Write('{' + $q + 'marker' + $q + ':' + $m + ',' + $q + 'exe' + $q + ':' + $e + '}')",
   ].join("; ");
   try {
     const result = await runPowerShell(script, { timeoutMs: budgetMs }, run);

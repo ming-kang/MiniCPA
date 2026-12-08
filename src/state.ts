@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import { writeFileAtomic } from "./fs-atomic.js";
 import { errnoCode } from "./util.js";
-import { cpaLayout, ensureDir } from "./paths.js";
+import { cpaLayout } from "./paths.js";
 
 export type InstallState = {
   runtimeVersion?: string;
@@ -38,7 +38,6 @@ export function readInstallState(home: string): InstallState {
 
 export function writeInstallState(home: string, state: InstallState): void {
   const layout = cpaLayout(home);
-  ensureDir(layout.stateDir);
   writeFileAtomic(
     layout.installStateFile,
     `${JSON.stringify({ runtimeVersion: state.runtimeVersion }, null, 2)}\n`,
@@ -47,8 +46,13 @@ export function writeInstallState(home: string, state: InstallState): void {
 
 export function readPidRecord(home: string): PidRecord | undefined {
   const layout = cpaLayout(home);
-  if (!fs.existsSync(layout.pidFile)) return undefined;
-  const raw = fs.readFileSync(layout.pidFile, "utf8").trim();
+  let raw: string;
+  try {
+    raw = fs.readFileSync(layout.pidFile, "utf8").trim();
+  } catch (error) {
+    if (errnoCode(error) === "ENOENT") return undefined;
+    throw error;
+  }
   if (!raw) return undefined;
 
   try {
@@ -74,7 +78,6 @@ export function readPidRecord(home: string): PidRecord | undefined {
 
 export function writePidRecord(home: string, record: PidRecord): void {
   const layout = cpaLayout(home);
-  ensureDir(layout.stateDir);
   writeFileAtomic(layout.pidFile, `${JSON.stringify(record)}\n`);
 }
 

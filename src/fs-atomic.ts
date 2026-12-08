@@ -61,6 +61,7 @@ export function writeFileAtomic(
   const base = path.basename(filePath);
   const temporaryPath = path.join(directory, `.${base}.${process.pid}.${randomUUID()}.tmp`);
   const fd = fs.openSync(temporaryPath, "wx", mode);
+  let renamed = false;
   try {
     try {
       fs.writeFileSync(fd, data);
@@ -69,9 +70,10 @@ export function writeFileAtomic(
       fs.closeSync(fd);
     }
     renameWithWindowsRetry(temporaryPath, filePath);
+    renamed = true;
     if (process.platform !== "win32") fs.chmodSync(filePath, mode);
     syncDirectory(directory);
   } finally {
-    fs.rmSync(temporaryPath, { force: true });
+    if (!renamed) fs.rmSync(temporaryPath, { force: true });
   }
 }

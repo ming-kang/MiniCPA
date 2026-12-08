@@ -11,15 +11,27 @@ import {
   nodePathOf,
   cliPathOf,
   readFileBytesIfExists,
+  runAutostartCommand,
   runAutostartPowerShell,
 } from "./autostart-shared.js";
 
 const WINDOWS_RUN_SUBKEY = String.raw`Software\Microsoft\Windows\CurrentVersion\Run`;
 const WINDOWS_APPROVAL_SUBKEY = String.raw`Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run`;
+const WINDOWS_RUN_REG_KEY = `HKCU\\${WINDOWS_RUN_SUBKEY}`;
+const WINDOWS_APPROVAL_REG_KEY = `HKCU\\${WINDOWS_APPROVAL_SUBKEY}`;
 const WINDOWS_VALUE_NAME = "MiniCPA";
 const WINDOWS_EXPECTED_ENV = "MINICPA_AUTOSTART_EXPECTED";
 const WINDOWS_MODE_ENV = "MINICPA_AUTOSTART_MODE";
 const WINDOWS_VBS_FILENAME = "minicpa-autostart.vbs";
+const PRINTABLE_ASCII = /^[ -~]+$/;
+const REG_RUN_QUERY_OUTPUT = new RegExp(
+  `^HKEY_CURRENT_USER\\\\[^\\r\\n]+\\r?\\n {4}${WINDOWS_VALUE_NAME} {4}(REG_\\w+) {4}([^\\r\\n]*)$`,
+  "i",
+);
+const REG_APPROVAL_BINARY_LINE = new RegExp(
+  `^ {4}${WINDOWS_VALUE_NAME} {4}REG_BINARY {4}([0-9A-Fa-f]{2})`,
+  "im",
+);
 
 const WINDOWS_SET_SCRIPT = [
   "$ErrorActionPreference = 'Stop';",
@@ -54,9 +66,10 @@ const WINDOWS_INSPECT_SCRIPT = [
   `$approval = $approvalKey.GetValue('${WINDOWS_VALUE_NAME}');`,
   "$approvalKey.Dispose();",
   "};",
-  "$runB64 = if ($null -eq $runValue) { $null } else { [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$runValue)) };",
-  "$approvalB64 = if (($approval -is [byte[]]) -and $approval.Length -gt 0) { [Convert]::ToBase64String($approval) } else { $null };",
-  `[Console]::Out.Write((ConvertTo-Json ([ordered]@{ run = $runB64; approval = $approvalB64 }) -Compress)); exit 0`,
+  "$q = [char]34;",
+  "$runJson = if ($null -eq $runValue) { 'null' } else { $q + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$runValue)) + $q };",
+  "$approvalJson = if (($approval -is [byte[]]) -and $approval.Length -gt 0) { $q + [Convert]::ToBase64String($approval) + $q } else { 'null' };",
+  "[Console]::Out.Write('{' + $q + 'run' + $q + ':' + $runJson + ',' + $q + 'approval' + $q + ':' + $approvalJson + '}'); exit 0",
   "} catch { [Console]::Error.Write($_.Exception.Message); exit 3 }",
 ].join(" ");
 
@@ -131,9 +144,76 @@ function readWindowsLauncher(deps?: AutostartDependencies): string | undefined {
   return text.startsWith("\uFEFF") ? text.slice(1) : text;
 }
 
+async function queryRegistry(
+  deps: AutostartDependencies | undefined,
+  args: string[],
+): Promise<{ code: number; stdout: string } | undefined> {
+  try {
+    return await runAutostartCommand(deps, "reg.exe", ["query", ...args]);
+  } catch {
+    return undefined;
+  }
+}
+
+function parseRegRunValue(stdout: string): { type: string; value: string } | undefined {
+  const trimmed = stdout.replace(/^(?:\r?\n)+|(?:\r?\n)+$/g, "");
+  const match = REG_RUN_QUERY_OUTPUT.exec(trimmed);
+  if (!match?.[1]) return undefined;
+  return { type: match[1].toUpperCase(), value: match[2] ?? "" };
+}
+
+// Fast path via reg.exe (~25ms vs ~250ms for PowerShell); falls back to PowerShell
+// for non-ASCII expected paths, missing parent keys, or access-denied disambiguation.
+async function inspectWindowsAutostartViaReg(
+  deps: AutostartDependencies | undefined,
+  expectedCommand: string,
+  launcherIntact: boolean,
+): Promise<AutostartState | undefined> {
+  if (!launcherIntact) {
+    const [runVal, runKey] = await Promise.all([
+      queryRegistry(deps, [WINDOWS_RUN_REG_KEY, "/v", WINDOWS_VALUE_NAME]),
+      queryRegistry(deps, [WINDOWS_RUN_REG_KEY, "/ve"]),
+    ]);
+    if (runVal?.code === 0 && parseRegRunValue(runVal.stdout)) return "stale";
+    if (runVal && runVal.code !== 0 && runKey?.code === 0) return "off";
+    return undefined;
+  }
+
+  if (!PRINTABLE_ASCII.test(expectedCommand)) return undefined;
+
+  const [runVal, approvalKey] = await Promise.all([
+    queryRegistry(deps, [WINDOWS_RUN_REG_KEY, "/v", WINDOWS_VALUE_NAME]),
+    queryRegistry(deps, [WINDOWS_APPROVAL_REG_KEY]),
+  ]);
+  if (!runVal) return undefined;
+  if (runVal.code !== 0) {
+    const runKey = await queryRegistry(deps, [WINDOWS_RUN_REG_KEY, "/ve"]);
+    return runKey?.code === 0 ? "off" : undefined;
+  }
+  const parsed = parseRegRunValue(runVal.stdout);
+  if (!parsed) return undefined;
+  if (
+    (parsed.type !== "REG_SZ" && parsed.type !== "REG_EXPAND_SZ") ||
+    parsed.value.toLowerCase() !== expectedCommand.toLowerCase()
+  ) {
+    return "stale";
+  }
+  if (approvalKey?.code !== 0) return undefined;
+  const approvalMatch = REG_APPROVAL_BINARY_LINE.exec(approvalKey.stdout);
+  const approvalByte = approvalMatch?.[1] ? Number.parseInt(approvalMatch[1], 16) : 0;
+  return (approvalByte & 1) === 1 ? "disabled" : "on";
+}
+
 export async function inspectWindowsAutostart(
   deps?: AutostartDependencies,
 ): Promise<AutostartState> {
+  const expectedCommand = windowsLauncherCommand(deps);
+  const launcherIntact =
+    readWindowsLauncher(deps) === windowsVbsContents(nodePathOf(deps), cliPathOf(deps));
+
+  const fastVerdict = await inspectWindowsAutostartViaReg(deps, expectedCommand, launcherIntact);
+  if (fastVerdict !== undefined) return fastVerdict;
+
   const result = await runAutostartPowerShell(deps, WINDOWS_INSPECT_SCRIPT);
   if (result.code !== 0) throw commandFailure("inspect", result);
   const facts = parseWindowsRegistryFacts(result);
@@ -143,8 +223,8 @@ export async function inspectWindowsAutostart(
     registered: runValue !== null,
     intact:
       runValue !== null &&
-      runValue.toLowerCase() === windowsLauncherCommand(deps).toLowerCase() &&
-      readWindowsLauncher(deps) === windowsVbsContents(nodePathOf(deps), cliPathOf(deps)),
+      runValue.toLowerCase() === expectedCommand.toLowerCase() &&
+      launcherIntact,
     osDisabled: async () => (approvalByte & 1) === 1,
   });
 }

@@ -1,24 +1,24 @@
-import { lingerHint } from "../process/autostart-linux.js";
 import fs from "node:fs";
 import { createContext, printRow } from "../context.js";
+import type { lingerHint as lingerHintFn } from "../process/autostart-linux.js";
 import {
   describeAutostartState,
   inspectAutostartState,
   type AutostartState,
   setAutostartEnabled,
 } from "../process/autostart.js";
-import { withMiniCpaLock } from "../process/lock.js";
+import type { withMiniCpaLock as withMiniCpaLockFn } from "../process/lock.js";
 import { inspectRunnableExecutable } from "../process/runtime.js";
-import { detectNpmGlobalInstall } from "../update/npm-global-detection.js";
+import type { detectNpmGlobalInstall as detectNpmGlobalInstallFn } from "../update/npm-global-detection.js";
 
 export type AutoMode = "on" | "off";
 
 export type AutoCommandDependencies = {
   inspectState?: typeof inspectAutostartState;
   setEnabled?: typeof setAutostartEnabled;
-  withLock?: typeof withMiniCpaLock;
-  detectGlobalInstall?: typeof detectNpmGlobalInstall;
-  lingerHint?: typeof lingerHint;
+  withLock?: typeof withMiniCpaLockFn;
+  detectGlobalInstall?: typeof detectNpmGlobalInstallFn;
+  lingerHint?: typeof lingerHintFn;
   preconditionNotes?: typeof startPreconditionNotes;
 };
 
@@ -45,9 +45,6 @@ export async function runAuto(
 ): Promise<void> {
   const inspect = deps?.inspectState ?? inspectAutostartState;
   const set = deps?.setEnabled ?? setAutostartEnabled;
-  const withLock = deps?.withLock ?? withMiniCpaLock;
-  const detectGlobalInstall = deps?.detectGlobalInstall ?? detectNpmGlobalInstall;
-  const hintLinger = deps?.lingerHint ?? lingerHint;
   const preconditionNotes = deps?.preconditionNotes ?? startPreconditionNotes;
 
   let state: AutostartState;
@@ -56,8 +53,12 @@ export async function runAuto(
     state = await inspect();
   } else {
     const enabled = options.mode === "on";
+    const withLock = deps?.withLock ?? (await import("../process/lock.js")).withMiniCpaLock;
     await withLock("auto", async () => {
       if (enabled) {
+        const detectGlobalInstall =
+          deps?.detectGlobalInstall ??
+          (await import("../update/npm-global-detection.js")).detectNpmGlobalInstall;
         const installation = await detectGlobalInstall(
           options.packageRoot,
           {},
@@ -81,6 +82,10 @@ export async function runAuto(
   printRow("Autostart", describeAutostartState(state));
   if (state !== "on") return;
   for (const note of preconditionNotes()) console.error(`Note: ${note}`);
-  const hint = await hintLinger();
+  const hint = deps?.lingerHint
+    ? await deps.lingerHint()
+    : process.platform === "linux"
+      ? await (await import("../process/autostart-linux.js")).lingerHint()
+      : undefined;
   if (hint) console.error(`Note: ${hint}`);
 }

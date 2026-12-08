@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { cpaLayout } from "./paths.js";
-import { tailFile } from "./util.js";
+import { errnoCode, tailFile } from "./util.js";
 
 export type MiniCpaEventLevel = "info" | "error";
 
@@ -16,23 +16,22 @@ const RECORD_PATTERN = /^(\S+) (info|error) ?(.*)$/;
 const SCAN_LINES = 20;
 const MINICPA_LOG_ROTATE_BYTES = 1024 * 1024;
 
-function rotateFileIfLarge(file: string): boolean {
-  try {
-    if (fs.statSync(file).size < MINICPA_LOG_ROTATE_BYTES) return false;
-    fs.renameSync(file, `${file}.1`);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 function appendPrivateLogLine(file: string, line: string): boolean {
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-    const rotated = rotateFileIfLarge(file);
-    if (!rotated && fs.existsSync(file) && fs.statSync(file).size >= MINICPA_LOG_ROTATE_BYTES) {
-      // Prevent unlimited log growth if rename/rotation is blocked.
-      return false;
+    let size = 0;
+    try {
+      size = fs.statSync(file).size;
+    } catch (error) {
+      if (errnoCode(error) !== "ENOENT") return false;
+    }
+    if (size >= MINICPA_LOG_ROTATE_BYTES) {
+      try {
+        fs.renameSync(file, `${file}.1`);
+      } catch {
+        // Prevent unlimited log growth if rename/rotation is blocked.
+        return false;
+      }
     }
     const fd = fs.openSync(file, "a", 0o600);
     try {

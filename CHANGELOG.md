@@ -4,6 +4,16 @@ This file records MiniCPA npm releases beginning with 0.1.3. Earlier repository 
 
 ## [Unreleased]
 
+### Changed
+
+- Defer loading `undici`, `cross-spawn`, `tar`, `yauzl`, and command-only modules until needed, and use built-in `node:http` / `node:https` for readiness probes so read-only and lifecycle commands start noticeably faster.
+- Probe HTTP readiness concurrently with process identity in `cpa status` when the recorded PID is alive, cancelling the probe immediately if ownership does not match.
+- Remove the fixed 500 ms pre-probe sleep in `cpa start` (and `cpa restart` / `cpa update` restarts), abort readiness waiting immediately if the daemon exits early, and use adaptive polling for both HTTP readiness and `cpa stop` exit checks.
+- Inspect Windows autostart via `reg.exe` when possible (falling back to PowerShell for non-ASCII paths or error disambiguation), and switch Windows PowerShell process and registry queries to pure .NET calls without cmdlet module auto-loading.
+- Combine macOS process identity and start-marker queries into a single `ps` invocation and cache Linux `boot_id`.
+- Overlap `checksums.txt` fetches and streaming SHA-256 verification with binary downloads during `cpa update`, run pre-commit running/version checks in parallel, and reuse the freshly verified process snapshot when stopping CLIProxyAPI under the same lock.
+- Speed up `cpa logs` tailing with native backward newline scanning and batch multi-file `cpa logs -f` output writes.
+
 ## [0.5.2] - 2026-11-25
 
 ### Changed

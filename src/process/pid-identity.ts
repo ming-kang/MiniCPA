@@ -63,22 +63,38 @@ async function probeLinuxExecutable(pid: number): Promise<IdentityFacts> {
   }
 }
 
-async function probeDarwinComm(pid: number): Promise<IdentityFacts> {
-  try {
-    // -ww sets unlimited termwidth; without it BSD ps truncates to 79 cols in pipes.
-    const result = await runCommand("ps", ["-ww", "-p", String(pid), "-o", "comm="], {
-      timeoutMs: 3000,
-    });
-    return result.code === 0 ? { kind: "comm", comm: result.stdout } : { kind: "comm" };
-  } catch {
-    return { kind: "comm" };
-  }
+const DARWIN_LSTART_COMM_PATTERN =
+  /^\s*((?:[a-z]{3}\s+)?[a-z]{3}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\s+\d{4})(?:\s+([\s\S]*))?$/i;
+
+export function parseDarwinProcessLine(stdout: string): {
+  startMarker?: string;
+  identityFacts: IdentityFacts;
+} {
+  const line = stdout.replace(/^(?:\r?\n)+|(?:\r?\n)+$/g, "");
+  if (!line.trim()) return { identityFacts: { kind: "comm", comm: "" } };
+  const match = DARWIN_LSTART_COMM_PATTERN.exec(line);
+  if (!match?.[1]) return { identityFacts: { kind: "comm" } };
+  return {
+    startMarker: canonicalizeStartMarker(match[1]) || undefined,
+    identityFacts: { kind: "comm", comm: match[2] ?? "" },
+  };
 }
 
-function probeIdentityFacts(pid: number): Promise<IdentityFacts> {
-  if (process.platform === "linux") return probeLinuxExecutable(pid);
-  if (process.platform === "darwin") return probeDarwinComm(pid);
-  return Promise.resolve({ kind: "executable" });
+async function probeDarwinProcessFacts(
+  pid: number,
+): Promise<{ startMarker?: string; identityFacts: IdentityFacts }> {
+  try {
+    // One ps call fetches both fields; -ww avoids 79-col pipe truncation and UTC/C pins lstart.
+    const result = await runCommand("ps", ["-ww", "-p", String(pid), "-o", "lstart=,comm="], {
+      timeoutMs: 3_000,
+      env: { TZ: "UTC", LC_ALL: "C", LC_TIME: "C" },
+    });
+    return result.code === 0
+      ? parseDarwinProcessLine(result.stdout)
+      : { identityFacts: { kind: "comm" } };
+  } catch {
+    return { identityFacts: { kind: "comm" } };
+  }
 }
 
 async function probeProcessFacts(
@@ -89,11 +105,31 @@ async function probeProcessFacts(
     const { startMarker, executable } = await readWindowsProcess(pid);
     return { startMarker, identityFacts: { kind: "executable", executable } };
   }
-  const [startMarker, identityFacts] = await Promise.all([
-    readProcessStartMarker(pid),
-    probeIdentityFacts(pid),
-  ]);
-  return { startMarker, identityFacts };
+  if (process.platform === "darwin") {
+    return probeDarwinProcessFacts(pid);
+  }
+  if (process.platform === "linux") {
+    const [startMarker, identityFacts] = await Promise.all([
+      readProcessStartMarker(pid),
+      probeLinuxExecutable(pid),
+    ]);
+    return { startMarker, identityFacts };
+  }
+  return { identityFacts: { kind: "executable" } };
+}
+
+let cachedLinuxBootId: string | undefined;
+
+function readLinuxBootId(): string {
+  if (cachedLinuxBootId !== undefined) return cachedLinuxBootId;
+  let bootId = "boot";
+  try {
+    bootId = fs.readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim() || bootId;
+  } catch {
+    /* best-effort */
+  }
+  cachedLinuxBootId = bootId;
+  return bootId;
 }
 
 export async function readProcessStartMarker(pid: number): Promise<string | undefined> {
@@ -109,13 +145,7 @@ export async function readProcessStartMarker(pid: number): Promise<string | unde
         .split(/\s+/);
       const startTicks = fields[19]; // proc(5) field 22; fields starts at field 3.
       if (!startTicks || !/^\d+$/.test(startTicks)) return undefined;
-      let bootId = "boot";
-      try {
-        bootId = fs.readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim() || bootId;
-      } catch {
-        /* best-effort */
-      }
-      return `${bootId}:${startTicks}`;
+      return `${readLinuxBootId()}:${startTicks}`;
     }
     if (process.platform === "win32") {
       return (await readWindowsProcess(pid)).startMarker;

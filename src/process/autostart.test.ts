@@ -184,9 +184,143 @@ describe("Windows autostart", () => {
     assert.equal(await inspectAutostartState(deps), "off");
 
     assert.ok(
-      calls.every((call) => call.command === "pwsh.exe" || call.command === "powershell.exe"),
+      calls.every(
+        (call) =>
+          call.command === "reg.exe" ||
+          call.command === "pwsh.exe" ||
+          call.command === "powershell.exe",
+      ),
     );
-    assert.ok(calls.every((call) => call.args.includes("-NoProfile")));
+    const psCalls = calls.filter(
+      (call) => call.command === "pwsh.exe" || call.command === "powershell.exe",
+    );
+    assert.ok(psCalls.length > 0);
+    assert.ok(psCalls.every((call) => call.args.includes("-NoProfile")));
+  });
+
+  it("resolves Windows autostart verdicts directly via reg.exe without spawning PowerShell", async () => {
+    const root = tempDir();
+    const cliPath = createCli(root);
+    const nodePath = createNode(root, path.join("Program Files", "nodejs", "node.exe"));
+    const wscriptPath = path.join(root, "Windows", "System32", "wscript.exe");
+    const vbsPath = path.join(root, "AppData", "Local", "MiniCPA", "minicpa-autostart.vbs");
+    const launcherCommand = `"${wscriptPath}" "${vbsPath}"`;
+
+    function putLauncher(contents: string | undefined): void {
+      if (contents === undefined) {
+        fs.rmSync(vbsPath, { force: true });
+        return;
+      }
+      fs.mkdirSync(path.dirname(vbsPath), { recursive: true });
+      fs.writeFileSync(vbsPath, Buffer.from(`\uFEFF${contents}`, "utf16le"));
+    }
+
+    let scenario: WindowsScenario = {};
+    const calls: CommandCall[] = [];
+    const runCommand: CommandRunner = async (command, args) => {
+      calls.push({ command, args });
+      assert.equal(command, "reg.exe", "fast path must not spawn PowerShell");
+      const key = args[1] ?? "";
+      const flag = args[2];
+      if (key.endsWith("\\StartupApproved\\Run")) {
+        if (scenario.approvalByte === undefined) return { code: 0, stdout: "\r\n", stderr: "" };
+        const hex = scenario.approvalByte.toString(16).padStart(2, "0");
+        return {
+          code: 0,
+          stdout: `\r\nHKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run\r\n    MiniCPA    REG_BINARY    ${hex}0000000000000000000000\r\n\r\n`,
+          stderr: "",
+        };
+      }
+      if (flag === "/ve") {
+        return {
+          code: 0,
+          stdout:
+            "\r\nHKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\r\n    (Default)    REG_SZ    (value not set)\r\n\r\n",
+          stderr: "",
+        };
+      }
+      if (scenario.runValue === undefined) {
+        return { code: 1, stdout: "\r\n", stderr: "ERROR: not found\r\n" };
+      }
+      return {
+        code: 0,
+        stdout: `\r\nHKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\r\n    MiniCPA    REG_SZ    ${scenario.runValue}\r\n\r\n`,
+        stderr: "",
+      };
+    };
+
+    const deps: AutostartDependencies = {
+      platform: "win32",
+      homedir: root,
+      env: { SystemRoot: path.join(root, "Windows") },
+      nodePath,
+      cliPath,
+      runCommand,
+    };
+
+    for (const [name, reported, launcher, expectedState] of [
+      ["no Run value", {}, undefined, "off"],
+      ["no Run value with intact launcher", {}, windowsVbsContents(nodePath, cliPath), "off"],
+      [
+        "foreign Run value",
+        { runValue: '"C:\\elsewhere\\wscript.exe" "C:\\x.vbs"' },
+        windowsVbsContents(nodePath, cliPath),
+        "stale",
+      ],
+      ["missing launcher", { runValue: launcherCommand }, undefined, "stale"],
+      [
+        "OS-disabled bit",
+        { runValue: launcherCommand, approvalByte: 3 },
+        windowsVbsContents(nodePath, cliPath),
+        "disabled",
+      ],
+      [
+        "approval enabled",
+        { runValue: launcherCommand, approvalByte: 2 },
+        windowsVbsContents(nodePath, cliPath),
+        "on",
+      ],
+      [
+        "case-insensitive match",
+        { runValue: launcherCommand.toUpperCase() },
+        windowsVbsContents(nodePath, cliPath),
+        "on",
+      ],
+    ] as const) {
+      scenario = reported as WindowsScenario;
+      putLauncher(launcher);
+      assert.equal(await inspectAutostartState(deps), expectedState, name);
+    }
+    assert.ok(calls.length > 0);
+  });
+
+  it("falls back to PowerShell for non-ASCII Windows launcher paths", async () => {
+    const root = path.join(tempDir(), "用户");
+    const cliPath = createCli(root);
+    const nodePath = createNode(root, "node.exe");
+    const wscriptPath = path.join(root, "Windows", "System32", "wscript.exe");
+    const vbsPath = path.join(root, "AppData", "Local", "MiniCPA", "minicpa-autostart.vbs");
+    const launcherCommand = `"${wscriptPath}" "${vbsPath}"`;
+    fs.mkdirSync(path.dirname(vbsPath), { recursive: true });
+    fs.writeFileSync(
+      vbsPath,
+      Buffer.from(`\uFEFF${windowsVbsContents(nodePath, cliPath)}`, "utf16le"),
+    );
+
+    const commands: string[] = [];
+    const state = await inspectAutostartState({
+      platform: "win32",
+      homedir: root,
+      env: { SystemRoot: path.join(root, "Windows") },
+      nodePath,
+      cliPath,
+      runCommand: async (command) => {
+        commands.push(command);
+        return { code: 0, stdout: factsJson({ runValue: launcherCommand }), stderr: "" };
+      },
+    });
+    assert.equal(state, "on");
+    assert.deepEqual(commands, ["pwsh.exe"]);
   });
 
   it("makes disabling idempotent and surfaces registry inspection failures", async () => {
@@ -658,13 +792,19 @@ describe("real platform inspection", () => {
     skip: process.platform !== "win32",
   }, async () => {
     let payload: string | undefined;
-    await inspectAutostartState({
+    const psState = await inspectAutostartState({
       runCommand: async (command, args, options) => {
+        if (command === "reg.exe") {
+          throw Object.assign(new Error("skip fast path to exercise PowerShell fallback"), {
+            code: "ENOENT",
+          });
+        }
         const result = await runCommand(command, args, options);
         payload = result.stdout;
         return result;
       },
     });
+    assert.equal(await inspectAutostartState(), psState, "reg.exe fast path must match PowerShell");
 
     const facts: unknown = JSON.parse(payload ?? "");
     assert.ok(facts !== null && typeof facts === "object" && !Array.isArray(facts));

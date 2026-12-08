@@ -1,8 +1,9 @@
 import { compare, valid } from "semver";
 import { httpFetch, HttpStatusError, isLoopbackHostname, readHttpTextBounded } from "../http.js";
 import { isExactSemver } from "../util.js";
+import { MINICPA_PACKAGE_NAME, parsePackageManifest } from "./package-manifest.js";
 
-export const MINICPA_PACKAGE_NAME = "@astralyn/minicpa";
+export { MINICPA_PACKAGE_NAME, parsePackageManifest };
 export const NPM_REGISTRY_BASE_URL = "https://registry.npmjs.org";
 
 const NPM_METADATA_MAX_BYTES = 64 * 1024;
@@ -15,12 +16,6 @@ type NpmLatestMetadata = {
   name?: unknown;
   version?: unknown;
 };
-
-export function parsePackageManifest(raw: string): { name?: unknown; version?: unknown } {
-  const parsed: unknown = JSON.parse(raw);
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {};
-  return parsed as { name?: unknown; version?: unknown };
-}
 
 export function minicpaLatestMetadataUrl(registryBaseUrl: string = NPM_REGISTRY_BASE_URL): string {
   let registry: URL;

@@ -385,4 +385,42 @@ describe("binary preparation and commit", () => {
       },
     );
   });
+
+  it("fetches checksums concurrently with download and verifies streaming sha256", async () => {
+    const { home, deps } = setup();
+    let checksumStartedBeforeDownloadFinished = false;
+    let downloadDone = false;
+    let releaseChecksums!: () => void;
+    const checksumGate = new Promise<void>((resolve) => {
+      releaseChecksums = resolve;
+    });
+    const digest = "a".repeat(64);
+    let stoppedWithVerified = false;
+
+    deps.fetchChecksums = async () => {
+      if (!downloadDone) checksumStartedBeforeDownloadFinished = true;
+      await checksumGate;
+      return new Map([[depsAssetName, digest]]);
+    };
+    let depsAssetName = "";
+    deps.downloadToFile = async (_url, destination, options) => {
+      depsAssetName = path.basename(destination);
+      fs.writeFileSync(destination, "archive");
+      // Wait one tick so the concurrent fetchChecksums starts first.
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      downloadDone = true;
+      releaseChecksums();
+      options?.onSha256?.(digest);
+    };
+    const originalStop = deps.stopDaemon;
+    deps.stopDaemon = async (targetHome, stopOptions) => {
+      stoppedWithVerified = stopOptions?.verifiedRunning?.pid === 12345;
+      return originalStop(targetHome, stopOptions);
+    };
+
+    const result = await updateBinary(home, { deps });
+    assert.equal(result.restarted, true);
+    assert.equal(checksumStartedBeforeDownloadFinished, true);
+    assert.equal(stoppedWithVerified, true);
+  });
 });

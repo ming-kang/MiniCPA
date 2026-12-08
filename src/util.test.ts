@@ -70,4 +70,29 @@ describe("tailFile", () => {
     assert.equal(tailFile(file, 2), "l2\nl3");
     assert.equal(tailFile(file, 3), "l1\nl2\nl3");
   });
+
+  it("reads across multiple 64KB chunks and respects maxBytes", () => {
+    const dir = tempDir();
+    const file = path.join(dir, "large.log");
+    const lines = Array.from(
+      { length: 2000 },
+      (_, i) => `line-${String(i).padStart(4, "0")}-${"x".repeat(60)}`,
+    );
+    fs.writeFileSync(file, `${lines.join("\r\n")}\r\n`);
+    assert.equal(tailFile(file, 5), lines.slice(-5).join("\n"));
+    assert.equal(tailFile(file, 1500), lines.slice(-1500).join("\n"));
+    assert.equal(tailFile(file, 50, 20), lines.at(-1)!.slice(-18));
+  });
+
+  it("handles blank trailing lines and single-newline files", () => {
+    const dir = tempDir();
+    const file = path.join(dir, "edges.log");
+    fs.writeFileSync(file, "\n");
+    assert.equal(tailFile(file, 1), "");
+    fs.writeFileSync(file, "a\n\n");
+    assert.equal(tailFile(file, 1), "");
+    assert.equal(tailFile(file, 2), "a");
+    fs.writeFileSync(file, "a\nb\rc\n");
+    assert.equal(tailFile(file, 2), "a\nb\rc");
+  });
 });

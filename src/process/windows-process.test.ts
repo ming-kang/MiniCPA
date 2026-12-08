@@ -7,7 +7,7 @@ it("reads the marker and Unicode executable path in one query", async () => {
   const executable = "C:\\用户\\node.exe";
   const result = await readWindowsProcess(123, async (_command, args) => {
     calls++;
-    assert.equal((args.join(" ").match(/Get-Process/g) ?? []).length, 1);
+    assert.equal((args.join(" ").match(/GetProcessById/g) ?? []).length, 1);
     return {
       code: 0,
       stderr: "",

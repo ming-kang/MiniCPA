@@ -2,7 +2,6 @@ import fs from "node:fs";
 import { createContext } from "../context.js";
 import { runtimeErrorLogFiles, runtimeLogDirectory, runtimeLogFile } from "../runtime-logs.js";
 import { tailFile } from "../util.js";
-import { tailFollowMany } from "./log-follow.js";
 
 export function parseLogLineCount(value: string): number {
   if (!/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(Number(value))) {
@@ -19,6 +18,7 @@ export async function runLogs(opts: {
   const { home } = createContext();
   const directory = runtimeLogDirectory(home);
   if (opts.follow && opts.errOnly && fs.existsSync(directory)) {
+    const { tailFollowMany } = await import("./log-follow.js");
     // Dynamic error-log polling discovers newly created request error log files.
     await tailFollowMany(() => runtimeErrorLogFiles(home));
     return;
@@ -33,6 +33,7 @@ export async function runLogs(opts: {
     );
   }
   if (opts.follow) {
+    const { tailFollowMany } = await import("./log-follow.js");
     await tailFollowMany(files);
     return;
   }

@@ -1,5 +1,4 @@
-import { spawn } from "node:child_process";
-import spawnCommand from "cross-spawn";
+import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import { renameWithWindowsRetry, syncDirectory } from "../fs-atomic.js";
 import { activeExecutablePath, backupExecutablePath, ensureDir } from "../paths.js";
@@ -13,6 +12,35 @@ export type CommandResult = {
   signal?: NodeJS.Signals | null;
 };
 
+let crossSpawnLoader: Promise<typeof spawn> | undefined;
+
+async function loadCrossSpawn(): Promise<typeof spawn> {
+  crossSpawnLoader ??= import("cross-spawn").then((mod) => {
+    const candidate = mod as unknown as { default?: typeof spawn };
+    return candidate.default ?? (mod as unknown as typeof spawn);
+  });
+  return crossSpawnLoader;
+}
+
+async function spawnProcess(
+  command: string,
+  args: string[],
+  options: { cwd?: string; env: NodeJS.ProcessEnv },
+): Promise<ChildProcess> {
+  const spawnOptions = {
+    cwd: options.cwd,
+    env: options.env,
+    windowsHide: true,
+    stdio: ["ignore", "pipe", "pipe"] as ["ignore", "pipe", "pipe"],
+  };
+  // Native spawn resolves .exe directly through CreateProcessW without cross-spawn's PATH/shebang scan.
+  if (process.platform !== "win32" || /\.exe$/i.test(command)) {
+    return spawn(command, args, spawnOptions);
+  }
+  const crossSpawn = await loadCrossSpawn();
+  return crossSpawn(command, args, spawnOptions);
+}
+
 export async function runCommand(
   command: string,
   args: string[],
@@ -25,13 +53,8 @@ export async function runCommand(
 ): Promise<CommandResult> {
   const timeoutMs = options?.timeoutMs ?? 30_000;
   const env = buildCredentialSafeChildEnv({ ...process.env, ...options?.env });
+  const child = await spawnProcess(command, args, { cwd: options?.cwd, env });
   return new Promise((resolve, reject) => {
-    const child = spawnCommand(command, args, {
-      cwd: options?.cwd,
-      env,
-      windowsHide: true,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
     const stdout: Buffer[] = [];
     const stderr: Buffer[] = [];
     let outputBytes = 0;
@@ -73,8 +96,8 @@ export async function runCommand(
       resolve({
         code: code ?? 1,
         signal,
-        stdout: Buffer.concat(stdout).toString("utf8"),
-        stderr: Buffer.concat(stderr).toString("utf8"),
+        stdout: (stdout.length === 1 ? stdout[0]! : Buffer.concat(stdout)).toString("utf8"),
+        stderr: (stderr.length === 1 ? stderr[0]! : Buffer.concat(stderr)).toString("utf8"),
       });
     });
   });

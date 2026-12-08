@@ -1,4 +1,3 @@
-import crypto from "node:crypto";
 import fs from "node:fs";
 
 export function errnoCode(error: unknown): string | undefined {
@@ -24,42 +23,81 @@ export function isExactSemver(version: string): boolean {
 }
 
 export function tailFile(file: string, maxLines = 40, maxBytes = 8 * 1024 * 1024): string {
-  if (!fs.existsSync(file) || maxLines < 1 || maxBytes < 1) return "";
-  const stat = fs.statSync(file);
-  if (stat.size === 0) return "";
+  if (maxLines < 1 || maxBytes < 1) return "";
+  let fd: number;
+  try {
+    fd = fs.openSync(file, "r");
+  } catch (error) {
+    if (errnoCode(error) === "ENOENT") return "";
+    throw error;
+  }
 
   const chunks: Buffer[] = [];
-  let position = stat.size;
   let bytesRead = 0;
-  let lineBreaks = 0;
-  const fd = fs.openSync(file, "r");
   try {
-    while (position > 0 && bytesRead < maxBytes && lineBreaks <= maxLines) {
+    const size = fs.fstatSync(fd).size;
+    if (size === 0) return "";
+
+    let position = size;
+    let breaksNeeded = maxLines;
+    let firstChunk = true;
+    while (position > 0 && bytesRead < maxBytes && breaksNeeded > 0) {
       const length = Math.min(64 * 1024, position, maxBytes - bytesRead);
       position -= length;
-      const chunk = Buffer.alloc(length);
+      const chunk = Buffer.allocUnsafe(length);
       const n = fs.readSync(fd, chunk, 0, length, position);
       if (n === 0) break;
-      const read = chunk.subarray(0, n);
-      chunks.unshift(read);
+      const read = n === length ? chunk : chunk.subarray(0, n);
       bytesRead += n;
-      for (const byte of read) {
-        if (byte === 0x0a) lineBreaks += 1;
+
+      // A newline-terminated file does not spend a line slot on its final newline.
+      let searchPos = firstChunk && read[n - 1] === 0x0a ? n - 2 : n - 1;
+      firstChunk = false;
+
+      let startOffset = -1;
+      while (breaksNeeded > 0 && searchPos >= 0) {
+        const found = read.lastIndexOf(0x0a, searchPos);
+        if (found === -1) break;
+        breaksNeeded -= 1;
+        if (breaksNeeded === 0) {
+          startOffset = found + 1;
+          break;
+        }
+        searchPos = found - 1;
       }
+
+      if (startOffset !== -1) {
+        chunks.push(read.subarray(startOffset));
+        break;
+      }
+      chunks.push(read);
     }
   } finally {
     fs.closeSync(fd);
   }
 
-  const lines = Buffer.concat(chunks).toString("utf8").split(/\r?\n/);
-  // A newline-terminated file yields one trailing empty element; drop exactly
-  // one so it does not consume a slot of the requested line budget.
-  if (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
-  return lines.slice(-maxLines).join("\n").trimEnd();
+  if (chunks.length === 0) return "";
+  let combined: Buffer;
+  if (chunks.length === 1) {
+    combined = chunks[0]!;
+  } else {
+    chunks.reverse();
+    combined = Buffer.concat(chunks);
+  }
+  let end = combined.length;
+  if (end > 0 && combined[end - 1] === 0x0a) {
+    end -= 1;
+    if (end > 0 && combined[end - 1] === 0x0d) end -= 1;
+  }
+  const text = combined.subarray(0, end).toString("utf8");
+  return text.includes("\r\n") ? text.replaceAll("\r\n", "\n").trimEnd() : text.trimEnd();
 }
 
 export async function sha256File(file: string): Promise<string> {
-  const hash = crypto.createHash("sha256");
-  for await (const chunk of fs.createReadStream(file)) hash.update(chunk);
+  const { createHash } = await import("node:crypto");
+  const hash = createHash("sha256");
+  for await (const chunk of fs.createReadStream(file, { highWaterMark: 256 * 1024 })) {
+    hash.update(chunk);
+  }
   return hash.digest("hex");
 }

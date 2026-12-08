@@ -229,6 +229,56 @@ describe("waitForAnyHttpOk", () => {
       },
     );
   });
+
+  it("follows redirects to a ready endpoint", async () => {
+    await withHttpFixture(
+      {
+        "/": (_req, res) => {
+          res.statusCode = 302;
+          res.setHeader("Location", "/management.html");
+          res.end();
+        },
+        "/management.html": (_req, res) => {
+          res.end("panel");
+        },
+      },
+      async (base) => {
+        assert.equal(await waitForAnyHttpOk([`${base}/`], 3000), true);
+      },
+    );
+  });
+
+  it("stops probing immediately when aborted or when shouldContinue returns false", async () => {
+    let hits = 0;
+    await withHttpFixture(
+      {
+        "/broken": (_req, res) => {
+          hits += 1;
+          res.statusCode = 500;
+          res.end();
+        },
+      },
+      async (base) => {
+        const controller = new AbortController();
+        setTimeout(() => controller.abort(), 40);
+        const started = Date.now();
+        assert.equal(
+          await waitForAnyHttpOk([`${base}/broken`], 5000, { signal: controller.signal }),
+          false,
+        );
+        assert.ok(Date.now() - started < 1000);
+
+        hits = 0;
+        assert.equal(
+          await waitForAnyHttpOk([`${base}/broken`], 5000, {
+            shouldContinue: () => hits === 0,
+          }),
+          false,
+        );
+        assert.equal(hits, 1);
+      },
+    );
+  });
 });
 
 describe("readinessUrls", () => {

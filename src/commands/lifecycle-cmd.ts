@@ -1,15 +1,10 @@
 import fs from "node:fs";
 import { apiBaseUrl } from "../api-url.js";
-import { openInBrowser } from "../browser.js";
 import { createContext, printRow } from "../context.js";
 import { describeDownloadRoute } from "../http.js";
 import { readLastMiniCpaEvent } from "../minicpa-log.js";
 import { isProcessAlive } from "../process/alive.js";
-import {
-  describeAutostartState,
-  inspectAutostartState,
-  type AutostartState,
-} from "../process/autostart.js";
+import type { AutostartState } from "../process/autostart-shared.js";
 import { managementUrl, readinessUrls, waitForAnyHttpOk } from "../process/health.js";
 import {
   inspectRunning,
@@ -18,7 +13,6 @@ import {
   type RunningInfo,
   type StartResult,
 } from "../process/lifecycle.js";
-import { withMiniCpaLock } from "../process/lock.js";
 import {
   inspectRunnableExecutable,
   inspectRuntimeInstallation,
@@ -40,6 +34,7 @@ function printStarted(result: StartResult, verb: "started" | "restarted"): void 
 
 export async function runStart(opts: { noWait?: boolean }): Promise<void> {
   const ctx = createContext();
+  const { withMiniCpaLock } = await import("../process/lock.js");
   // startDaemon records the outcome; a lock conflict is not a failed start.
   const result = await withMiniCpaLock("start", () =>
     startDaemon(ctx.home, { noWait: opts.noWait }),
@@ -49,12 +44,14 @@ export async function runStart(opts: { noWait?: boolean }): Promise<void> {
 
 export async function runStop(): Promise<void> {
   const ctx = createContext();
+  const { withMiniCpaLock } = await import("../process/lock.js");
   const stopped = await withMiniCpaLock("stop", () => stopDaemon(ctx.home));
   console.log(stopped ? "CLIProxyAPI stopped" : "CLIProxyAPI is not running");
 }
 
 export async function runRestart(opts: { noWait?: boolean }): Promise<void> {
   const ctx = createContext();
+  const { withMiniCpaLock } = await import("../process/lock.js");
   const result = await withMiniCpaLock("restart", async () => {
     await stopDaemon(ctx.home);
     return startDaemon(ctx.home, { noWait: opts.noWait });
@@ -129,17 +126,29 @@ export type StatusDependencies = {
 async function probeRuntimeStatus(
   home: string,
 ): Promise<{ running: RunningInfo | undefined; reachable: boolean }> {
+  const record = readPidRecord(home);
+  if (!record || !isProcessAlive(record.pid)) {
+    return { running: undefined, reachable: false };
+  }
+  const probeAbort = new AbortController();
+  const httpProbe = waitForAnyHttpOk(readinessUrls(), 2000, { signal: probeAbort.signal });
   const running = await inspectRunning(home);
-  // Probing a stopped service would spin for the full deadline: the probe retries even on connection-refused.
-  const reachable = running ? await waitForAnyHttpOk(readinessUrls(), 2000) : false;
-  return { running, reachable };
+  if (!running) {
+    probeAbort.abort();
+    await httpProbe;
+    return { running: undefined, reachable: false };
+  }
+  return { running, reachable: await httpProbe };
 }
 
 async function probeAutostartStatus(
   deps?: StatusDependencies,
 ): Promise<AutostartState | undefined> {
   try {
-    return await (deps?.inspectAutostartState ?? inspectAutostartState)();
+    const inspect =
+      deps?.inspectAutostartState ??
+      (await import("../process/autostart.js")).inspectAutostartState;
+    return await inspect();
   } catch (err) {
     const reason = err instanceof Error && err.message ? err.message : String(err);
     console.error(`Warning: could not inspect autostart: ${reason}`);
@@ -150,9 +159,10 @@ async function probeAutostartStatus(
 export async function runStatus(cliVersion: string, deps?: StatusDependencies): Promise<void> {
   const ctx = createContext();
   // Read-only: an unlocked command must not repair (or race) the instance home.
-  const [{ running, reachable }, autostart] = await Promise.all([
+  const [{ running, reachable }, autostart, { describeAutostartState }] = await Promise.all([
     probeRuntimeStatus(ctx.home),
     probeAutostartStatus(deps),
+    import("../process/autostart.js"),
   ]);
   const installed = inspectRuntimeInstallation(ctx.home);
   const initialized = fs.existsSync(ctx.layout.configFile);
@@ -207,7 +217,7 @@ export async function runOpen(deps?: {
   if (!recordedProcessAlive(ctx.home)) {
     console.error("Note: CLIProxyAPI is not running — run: cpa start");
   }
-  const open = deps?.openInBrowser ?? openInBrowser;
+  const open = deps?.openInBrowser ?? (await import("../browser.js")).openInBrowser;
   try {
     await open(url);
   } catch (err) {

@@ -1,28 +1,22 @@
-import { withMiniCpaLock, withMiniCpaUpdateLock } from "../process/lock.js";
+import type {
+  withMiniCpaLock as withMiniCpaLockFn,
+  withMiniCpaUpdateLock as withMiniCpaUpdateLockFn,
+} from "../process/lock.js";
 import {
   compareMinicpaVersions,
   fetchLatestMinicpaVersion,
   type MinicpaVersionStatus,
 } from "../update/minicpa-release.js";
-import { detectNpmGlobalInstall } from "../update/npm-global-detection.js";
-import { executeMinicpaUpgrade } from "../update/self-upgrade.js";
+import type { detectNpmGlobalInstall as detectNpmGlobalInstallFn } from "../update/npm-global-detection.js";
+import type { executeMinicpaUpgrade as executeMinicpaUpgradeFn } from "../update/self-upgrade.js";
 
 export type UpgradeDeps = {
   fetchLatestMinicpaVersion: typeof fetchLatestMinicpaVersion;
   compareMinicpaVersions: typeof compareMinicpaVersions;
-  detectNpmGlobalInstall: typeof detectNpmGlobalInstall;
-  executeMinicpaUpgrade: typeof executeMinicpaUpgrade;
-  withMiniCpaLock: typeof withMiniCpaLock;
-  withMiniCpaUpdateLock: typeof withMiniCpaUpdateLock;
-};
-
-const realUpgradeDeps: UpgradeDeps = {
-  fetchLatestMinicpaVersion,
-  compareMinicpaVersions,
-  detectNpmGlobalInstall,
-  executeMinicpaUpgrade,
-  withMiniCpaLock,
-  withMiniCpaUpdateLock,
+  detectNpmGlobalInstall: typeof detectNpmGlobalInstallFn;
+  executeMinicpaUpgrade: typeof executeMinicpaUpgradeFn;
+  withMiniCpaLock: typeof withMiniCpaLockFn;
+  withMiniCpaUpdateLock: typeof withMiniCpaUpdateLockFn;
 };
 
 function printVersionStatus(
@@ -47,10 +41,12 @@ export async function runUpgrade(
     packageRoot: string;
     force?: boolean;
   },
-  deps: UpgradeDeps = realUpgradeDeps,
+  deps?: Partial<UpgradeDeps>,
 ): Promise<void> {
-  const latestVersion = await deps.fetchLatestMinicpaVersion();
-  const status = deps.compareMinicpaVersions(opts.currentVersion, latestVersion);
+  const fetchLatest = deps?.fetchLatestMinicpaVersion ?? fetchLatestMinicpaVersion;
+  const compareVersions = deps?.compareMinicpaVersions ?? compareMinicpaVersions;
+  const latestVersion = await fetchLatest();
+  const status = compareVersions(opts.currentVersion, latestVersion);
 
   if (status === "ahead") {
     printVersionStatus(opts.currentVersion, latestVersion, status);
@@ -64,10 +60,20 @@ export async function runUpgrade(
     printVersionStatus(opts.currentVersion, latestVersion, status);
   }
 
+  const [lockMod, detectMod, upgradeMod] = await Promise.all([
+    deps?.withMiniCpaUpdateLock && deps?.withMiniCpaLock ? undefined : import("../process/lock.js"),
+    deps?.detectNpmGlobalInstall ? undefined : import("../update/npm-global-detection.js"),
+    deps?.executeMinicpaUpgrade ? undefined : import("../update/self-upgrade.js"),
+  ]);
+  const withUpdateLock = deps?.withMiniCpaUpdateLock ?? lockMod!.withMiniCpaUpdateLock;
+  const withLifecycleLock = deps?.withMiniCpaLock ?? lockMod!.withMiniCpaLock;
+  const detectGlobalInstall = deps?.detectNpmGlobalInstall ?? detectMod!.detectNpmGlobalInstall;
+  const executeUpgrade = deps?.executeMinicpaUpgrade ?? upgradeMod!.executeMinicpaUpgrade;
+
   // Acquire update lock before lifecycle lock to prevent concurrent binary preparations.
-  await deps.withMiniCpaUpdateLock("upgrade", () =>
-    deps.withMiniCpaLock("upgrade", async () => {
-      const detection = await deps.detectNpmGlobalInstall(opts.packageRoot);
+  await withUpdateLock("upgrade", () =>
+    withLifecycleLock("upgrade", async () => {
+      const detection = await detectGlobalInstall(opts.packageRoot);
       if (!detection.supported) {
         throw new Error(
           [
@@ -84,7 +90,7 @@ export async function runUpgrade(
           ? `Reinstalling MiniCPA ${latestVersion} with npm…`
           : "Upgrading MiniCPA with npm…",
       );
-      await deps.executeMinicpaUpgrade(detection, latestVersion);
+      await executeUpgrade(detection, latestVersion);
     }),
   );
 

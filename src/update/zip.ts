@@ -66,7 +66,11 @@ export async function extractZipExecutable(
     });
     const fd = fs.openSync(destination, "wx", 0o600);
     outputCreated = true;
-    await pipeline(stream, limit, fs.createWriteStream(destination, { fd }));
+    await pipeline(
+      stream,
+      limit,
+      fs.createWriteStream(destination, { fd, highWaterMark: 256 * 1024 }),
+    );
     return destination;
   } catch (error) {
     if (outputCreated) {

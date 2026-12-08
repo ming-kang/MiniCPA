@@ -22,10 +22,9 @@ export function buildCredentialSafeChildEnv(
   // Filter all case variants (Windows env vars are case-insensitive).
   for (const key of Object.keys(childEnv)) {
     const upper = key.toUpperCase();
-    const lower = key.toLowerCase();
     const isNpmAuthConfig =
-      lower.startsWith("npm_config_") &&
-      (lower.includes("authtoken") || lower.includes("auth_token") || lower.endsWith("_auth"));
+      upper.startsWith("NPM_CONFIG_") &&
+      (upper.includes("AUTHTOKEN") || upper.includes("AUTH_TOKEN") || upper.endsWith("_AUTH"));
     if (STRIPPED_ENV_KEY_SET.has(upper) || isNpmAuthConfig) {
       delete childEnv[key];
     }

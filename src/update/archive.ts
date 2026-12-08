@@ -3,9 +3,8 @@ import path from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { createGunzip } from "node:zlib";
-import { Unpack, type ReadEntry } from "tar";
+import type { ReadEntry } from "tar";
 import { executableName } from "../paths.js";
-import { extractZipExecutable } from "./zip.js";
 
 const MAX_EXTRACTED_BYTES = 512 * 1024 * 1024;
 const MAX_ARCHIVE_ENTRIES = 10_000;
@@ -59,12 +58,14 @@ export async function extractArchive(
   const maxPathDepth = options?.maxPathDepth ?? MAX_PATH_DEPTH;
   fs.mkdirSync(destDir, { recursive: true });
   if (archivePath.endsWith(".zip")) {
+    const { extractZipExecutable } = await import("./zip.js");
     return extractZipExecutable(archivePath, destDir, name, maxBytes, { maxEntries, maxPathDepth });
   }
   if (!archivePath.endsWith(".tar.gz") && !archivePath.endsWith(".tgz")) {
     throw new Error(`Unsupported archive: ${archivePath}`);
   }
 
+  const { Unpack } = await import("tar");
   let entries = 0;
   let selectedBytes = 0;
   const unpack = new Unpack({
@@ -108,6 +109,11 @@ export async function extractArchive(
       );
     },
   });
-  await pipeline(fs.createReadStream(archivePath), createGunzip(), limit, unpack);
+  await pipeline(
+    fs.createReadStream(archivePath, { highWaterMark: 256 * 1024 }),
+    createGunzip({ chunkSize: 128 * 1024 }),
+    limit,
+    unpack,
+  );
   return findSafeExtractedExecutable(destDir, name);
 }

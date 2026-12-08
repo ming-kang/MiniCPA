@@ -5,13 +5,14 @@ import {
   stopDaemon,
   type RunningInfo,
   type StartOptions,
+  type StopOptions,
 } from "../process/lifecycle.js";
 import { readInstallState, writeInstallState } from "../state.js";
 import { BinaryUpdateError } from "./binary-error.js";
 import { silentUpdateReporter, type UpdateReporter } from "./reporter.js";
 
 export type BinaryUpdateDeps = {
-  stopDaemon(home: string): Promise<boolean>;
+  stopDaemon(home: string, options?: StopOptions): Promise<boolean>;
   startDaemon(home: string, options?: StartOptions): Promise<RunningInfo>;
   resolveRunning(home: string): Promise<RunningInfo | undefined>;
 };
@@ -27,17 +28,18 @@ export async function installBinaryPhase(
   args: {
     version: string;
     wasRunning: boolean;
+    running?: RunningInfo;
     currentVersion?: string;
     transaction: RuntimeBinaryTransaction;
   },
   deps: BinaryUpdateDeps = defaultBinaryUpdateDeps,
   reporter: UpdateReporter = silentUpdateReporter,
 ): Promise<{ restarted: boolean }> {
-  const { version, wasRunning, currentVersion, transaction } = args;
+  const { version, wasRunning, running, currentVersion, transaction } = args;
   const recordedCurrentVersion = readInstallState(home).runtimeVersion;
   if (wasRunning) {
     reporter.info("Stopping CLIProxyAPI to install the update…");
-    await deps.stopDaemon(home);
+    await deps.stopDaemon(home, running ? { verifiedRunning: running } : undefined);
   }
 
   try {
@@ -54,7 +56,8 @@ export async function installBinaryPhase(
     reporter.warn("CLIProxyAPI update failed; recovering the previous installation…");
     // Stop a half-started replacement before restoring the previous binary.
     try {
-      if (await deps.resolveRunning(home)) await deps.stopDaemon(home);
+      const active = await deps.resolveRunning(home);
+      if (active) await deps.stopDaemon(home, { verifiedRunning: active });
     } catch (stopError) {
       throw new BinaryUpdateError(
         `${message}\nRecovery could not stop CLIProxyAPI: ${String(stopError)}`,

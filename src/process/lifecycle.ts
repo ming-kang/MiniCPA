@@ -121,10 +121,55 @@ async function signalProcess(pid: number, force: boolean): Promise<boolean> {
 async function waitForProcessExit(
   pid: number,
   timeoutMs: number,
-  intervalMs: number,
+  maxIntervalMs: number,
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline && isProcessAlive(pid)) await sleep(intervalMs);
+  let intervalMs = Math.min(10, maxIntervalMs);
+  while (Date.now() < deadline && isProcessAlive(pid)) {
+    await sleep(Math.min(intervalMs, Math.max(1, deadline - Date.now())));
+    intervalMs = Math.min(maxIntervalMs, intervalMs * 2);
+  }
+}
+
+type SpawnedChildState = {
+  spawnError?: Error;
+  exited: boolean;
+};
+
+function assertChildAlive(
+  home: string,
+  pid: number,
+  state: SpawnedChildState,
+  logsSince: number,
+  exitHeadline: string,
+): void {
+  if (state.spawnError) {
+    clearPid(home);
+    throw new Error(`Failed to start CLIProxyAPI: ${state.spawnError.message}`);
+  }
+  if (state.exited || !isProcessAlive(pid)) {
+    clearPid(home);
+    throw new StartFailure(home, exitHeadline, logsSince);
+  }
+}
+
+async function waitForEarlyExit(
+  child: ReturnType<typeof spawn>,
+  timeoutMs: number,
+  alreadyExited: () => boolean,
+): Promise<void> {
+  if (alreadyExited() || child.exitCode !== null || child.signalCode !== null) return;
+  await new Promise<void>((resolve) => {
+    const finish = (): void => {
+      clearTimeout(timer);
+      child.removeListener("exit", finish);
+      child.removeListener("error", finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    child.once("exit", finish);
+    child.once("error", finish);
+  });
 }
 
 async function killUntrackedChild(pid: number): Promise<void> {
@@ -206,63 +251,95 @@ async function launchDaemon(home: string, options?: StartOptions): Promise<Start
     windowsHide: true,
     env: buildCredentialSafeChildEnv(),
   });
-  let spawnError: Error | undefined;
-  child.once("error", (err) => {
-    spawnError = err;
-  });
+  const childState: SpawnedChildState = { exited: false };
+  const onSpawnError = (err: Error): void => {
+    childState.spawnError = err;
+  };
+  const onChildExit = (): void => {
+    childState.exited = true;
+  };
+  child.once("error", onSpawnError);
+  child.once("exit", onChildExit);
 
   child.unref();
 
   if (!child.pid) {
+    child.removeListener("error", onSpawnError);
+    child.removeListener("exit", onChildExit);
     throw new Error("Failed to start the CLIProxyAPI process");
   }
 
-  const startedAt = new Date().toISOString();
-  const startMarker = await readProcessStartMarker(child.pid);
   try {
-    writePidRecord(home, { pid: child.pid, exe, startedAt, startMarker });
-  } catch (err) {
-    // Terminate untracked child immediately so it cannot become a leaked daemon without a PID file.
-    await killUntrackedChild(child.pid);
-    const reason = err instanceof Error ? err.message : String(err);
-    throw new Error(
-      `CLIProxyAPI started, but MiniCPA could not record its PID; the new process was terminated: ${reason}`,
-      { cause: err },
-    );
-  }
-  await sleep(500);
+    const startedAt = new Date().toISOString();
+    const startMarker = await readProcessStartMarker(child.pid);
+    try {
+      writePidRecord(home, { pid: child.pid, exe, startedAt, startMarker });
+    } catch (err) {
+      // Terminate untracked child immediately so it cannot become a leaked daemon without a PID file.
+      await killUntrackedChild(child.pid);
+      const reason = err instanceof Error ? err.message : String(err);
+      throw new Error(
+        `CLIProxyAPI started, but MiniCPA could not record its PID; the new process was terminated: ${reason}`,
+        { cause: err },
+      );
+    }
 
-  if (spawnError) {
-    clearPid(home);
-    throw new Error(`Failed to start CLIProxyAPI: ${spawnError.message}`);
-  }
+    if (options?.noWait) {
+      await waitForEarlyExit(
+        child,
+        500,
+        () => childState.spawnError !== undefined || childState.exited,
+      );
+      assertChildAlive(home, child.pid, childState, logsSince, "CLIProxyAPI exited immediately.");
+      return { pid: child.pid, exe, startedAt, alreadyRunning: false };
+    }
 
-  if (!isProcessAlive(child.pid)) {
-    clearPid(home);
-    throw new StartFailure(home, "CLIProxyAPI exited immediately.", logsSince);
-  }
+    assertChildAlive(home, child.pid, childState, logsSince, "CLIProxyAPI exited immediately.");
 
-  if (!options?.noWait) {
     const readyMs = options?.readyTimeoutMs ?? DEFAULT_READY_MS;
-    const ready = await waitForAnyHttpOk(urls, readyMs);
+    const exitAbort = new AbortController();
+    const abortOnExit = (): void => exitAbort.abort();
+    child.once("exit", abortOnExit);
+    child.once("error", abortOnExit);
+    let ready: boolean;
+    try {
+      ready = await waitForAnyHttpOk(urls, readyMs, {
+        signal: exitAbort.signal,
+        shouldContinue: () =>
+          !childState.spawnError && !childState.exited && isProcessAlive(child.pid!),
+      });
+    } finally {
+      child.removeListener("exit", abortOnExit);
+      child.removeListener("error", abortOnExit);
+    }
     if (!ready) {
-      if (!isProcessAlive(child.pid)) {
-        clearPid(home);
-        throw new StartFailure(home, "CLIProxyAPI exited before becoming ready.", logsSince);
-      }
+      assertChildAlive(
+        home,
+        child.pid,
+        childState,
+        logsSince,
+        "CLIProxyAPI exited before becoming ready.",
+      );
       throw new StartFailure(
         home,
         `CLIProxyAPI started (PID=${child.pid}) but was not ready within ${readyMs}ms. Try: cpa restart`,
         logsSince,
       );
     }
-  }
 
-  return { pid: child.pid, exe, startedAt, alreadyRunning: false };
+    return { pid: child.pid, exe, startedAt, alreadyRunning: false };
+  } finally {
+    child.removeListener("error", onSpawnError);
+    child.removeListener("exit", onChildExit);
+  }
 }
 
-export async function stopDaemon(home: string): Promise<boolean> {
-  const running = await resolveRunning(home);
+export type StopOptions = {
+  verifiedRunning?: RunningInfo;
+};
+
+export async function stopDaemon(home: string, options?: StopOptions): Promise<boolean> {
+  const running = options?.verifiedRunning ?? (await resolveRunning(home));
   if (!running) {
     clearPid(home);
     return false;
