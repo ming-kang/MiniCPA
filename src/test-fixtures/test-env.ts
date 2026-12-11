@@ -2,7 +2,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-/** Capture console.log and console.error output during an async action. */
 export async function captureConsole(fn: () => Promise<void> | void): Promise<{
   stdout: string[];
   stderr: string[];
@@ -29,7 +28,6 @@ export async function captureConsole(fn: () => Promise<void> | void): Promise<{
   return { stdout, stderr };
 }
 
-/** Set up an isolated MiniCPA root in a temporary directory and return cleanup helper. */
 export function createIsolatedTestEnv(prefix = "minicpa-test-"): {
   baseDir: string;
   cleanup: () => void;

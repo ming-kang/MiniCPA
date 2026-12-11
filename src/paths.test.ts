@@ -44,7 +44,6 @@ afterEach(() => {
   else process.env.HOME = prevUserHome;
 });
 
-/** The homedir-based root MiniCPA must use when the env override is unusable. */
 function homedirDefaultRoot(): string {
   if (process.platform === "win32") {
     return path.join(os.homedir(), "AppData", "Local", MINICPA_DIR_NAME);

@@ -19,7 +19,6 @@ export async function runLogs(opts: {
   const directory = runtimeLogDirectory(home);
   if (opts.follow && opts.errOnly && fs.existsSync(directory)) {
     const { tailFollowMany } = await import("./log-follow.js");
-    // Dynamic error-log polling discovers newly created request error log files.
     await tailFollowMany(() => runtimeErrorLogFiles(home));
     return;
   }

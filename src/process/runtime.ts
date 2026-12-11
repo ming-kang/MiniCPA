@@ -174,7 +174,7 @@ export class RuntimeBinaryTransaction {
     try {
       fs.rmSync(this.target, { force: true });
     } catch {
-      /* no usable previous version */
+      /* best-effort */
     }
     return { restored: false, previousAvailable: false };
   }

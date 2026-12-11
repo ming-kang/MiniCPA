@@ -162,8 +162,8 @@ function parseRegRunValue(stdout: string): { type: string; value: string } | und
   return { type: match[1].toUpperCase(), value: match[2] ?? "" };
 }
 
-// Fast path via reg.exe (~25ms vs ~250ms for PowerShell); falls back to PowerShell
-// for non-ASCII expected paths, missing parent keys, or access-denied disambiguation.
+// Fast path via reg.exe; falls back to PowerShell for non-ASCII paths or
+// ambiguous registry state.
 async function inspectWindowsAutostartViaReg(
   deps: AutostartDependencies | undefined,
   expectedCommand: string,

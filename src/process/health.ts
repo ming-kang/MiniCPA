@@ -41,7 +41,6 @@ async function probeOnce(
   if (!isHttps && target.protocol !== "http:") return undefined;
 
   // agent: false bypasses globalAgent (and NODE_USE_ENV_PROXY) without retaining idle sockets.
-  // Only loopback HTTPS skips certificate verification; remote targets must present a valid cert.
   const requestSignal = signal
     ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
     : AbortSignal.timeout(timeoutMs);

@@ -406,7 +406,7 @@ describe("binary preparation and commit", () => {
     deps.downloadToFile = async (_url, destination, options) => {
       depsAssetName = path.basename(destination);
       fs.writeFileSync(destination, "archive");
-      // Wait one tick so the concurrent fetchChecksums starts first.
+      // Let the concurrent checksum fetch start first.
       await new Promise((resolve) => setTimeout(resolve, 10));
       downloadDone = true;
       releaseChecksums();

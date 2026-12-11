@@ -306,7 +306,6 @@ describe("httpFetch", () => {
   });
 
   it("throws NetworkError for a refused connection", async () => {
-    // Acquire a port that is guaranteed closed by opening and closing a fixture.
     let closedPort = 0;
     await withHttpFixture({}, async (baseUrl) => {
       closedPort = Number(new URL(baseUrl).port);

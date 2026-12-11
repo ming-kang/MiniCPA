@@ -65,9 +65,7 @@ export function readPidRecord(home: string): PidRecord | undefined {
         startMarker: typeof parsed.startMarker === "string" ? parsed.startMarker : undefined,
       };
     }
-  } catch {
-    /* legacy plain PID */
-  }
+  } catch {}
 
   // Legacy plain integer PID only (reject "123abc" prefixes).
   if (!/^\d+$/.test(raw)) return undefined;

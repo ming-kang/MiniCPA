@@ -36,26 +36,23 @@ function writeZip(entryName: string, content: Buffer | string): string {
   return file;
 }
 
-/**
- * Hand-craft a single-entry STORED zip. AdmZip's addFile normalizes hostile
- * entry names (`../`, absolute), so traversal payloads must be built raw.
- */
+/** AdmZip normalizes hostile entry names, so traversal payloads are built raw. */
 function craftStoredZip(entryName: string, data: Buffer): string {
   const name = Buffer.from(entryName);
   const crc = zlib.crc32(data);
 
   const localHeader = Buffer.alloc(30);
-  localHeader.writeUInt32LE(0x04034b50, 0); // local file header signature
-  localHeader.writeUInt16LE(20, 4); // version needed
+  localHeader.writeUInt32LE(0x04034b50, 0);
+  localHeader.writeUInt16LE(20, 4);
   localHeader.writeUInt32LE(crc, 14);
-  localHeader.writeUInt32LE(data.length, 18); // compressed size (stored)
-  localHeader.writeUInt32LE(data.length, 22); // uncompressed size
+  localHeader.writeUInt32LE(data.length, 18);
+  localHeader.writeUInt32LE(data.length, 22);
   localHeader.writeUInt16LE(name.length, 26);
 
   const centralHeader = Buffer.alloc(46);
-  centralHeader.writeUInt32LE(0x02014b50, 0); // central directory signature
-  centralHeader.writeUInt16LE(20, 4); // version made by
-  centralHeader.writeUInt16LE(20, 6); // version needed
+  centralHeader.writeUInt32LE(0x02014b50, 0);
+  centralHeader.writeUInt16LE(20, 4);
+  centralHeader.writeUInt16LE(20, 6);
   centralHeader.writeUInt32LE(crc, 16);
   centralHeader.writeUInt32LE(data.length, 20);
   centralHeader.writeUInt32LE(data.length, 24);
@@ -64,11 +61,11 @@ function craftStoredZip(entryName: string, data: Buffer): string {
   const local = Buffer.concat([localHeader, name, data]);
   const central = Buffer.concat([centralHeader, name]);
   const eocd = Buffer.alloc(22);
-  eocd.writeUInt32LE(0x06054b50, 0); // end of central directory signature
-  eocd.writeUInt16LE(1, 8); // entries on this disk
-  eocd.writeUInt16LE(1, 10); // total entries
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(1, 8);
+  eocd.writeUInt16LE(1, 10);
   eocd.writeUInt32LE(central.length, 12);
-  eocd.writeUInt32LE(local.length, 16); // central directory offset
+  eocd.writeUInt32LE(local.length, 16);
 
   const file = path.join(tempDir("minicpa-zip-"), "crafted.zip");
   fs.writeFileSync(file, Buffer.concat([local, central, eocd]));
@@ -141,8 +138,7 @@ describe("extractArchive (zip)", () => {
   });
 
   it("rejects a zip whose declared size lies about the inflated payload", async () => {
-    // Declare 4 bytes but store a 64-byte payload: extraction must fail, never
-    // silently produce data past the declared/limit checks (decompression bomb).
+    // Extraction must reject a payload larger than its declared size.
     const dir = tempDir("minicpa-zip-");
     const file = path.join(dir, "liar.zip");
     const zip = new AdmZip();
@@ -167,7 +163,6 @@ describe("extractArchive (tar)", () => {
     await tar.c({ gzip: true, file: archive, cwd: fixture }, [executableName()]);
 
     const dest = tempDir("minicpa-extract-");
-    // The symlink entry is filtered out, so no executable is found at all.
     await assert.rejects(() => extractArchive(archive, dest), /not found/);
     assert.equal(fs.existsSync(path.join(dest, executableName())), false);
   });

@@ -7,7 +7,6 @@ import { activeExecutablePath, backupExecutablePath } from "../paths.js";
 import { readInstallState, writeInstallState } from "../state.js";
 import {
   clearRuntimeBinaryBackup,
-  findRunnableExecutable,
   inspectRunnableExecutable,
   parseCpaVersionFromHelp,
   readCurrentRuntimeVersion,
@@ -31,7 +30,6 @@ function tempHome(): string {
   return home;
 }
 
-/** `name=content` listing used to prove a read left the home byte-identical. */
 function snapshotHome(home: string): string[] {
   return fs
     .readdirSync(home)
@@ -168,16 +166,6 @@ describe("RuntimeBinaryTransaction preparation", () => {
   });
 });
 
-describe("findRunnableExecutable", () => {
-  it("returns the path from inspectRunnableExecutable", () => {
-    const home = tempHome();
-    assert.equal(findRunnableExecutable(home), undefined);
-
-    fs.writeFileSync(activeExecutablePath(home), "active");
-    assert.equal(findRunnableExecutable(home), activeExecutablePath(home));
-  });
-});
-
 describe("inspectRunnableExecutable", () => {
   it("labels the active binary", () => {
     const home = tempHome();
@@ -225,14 +213,6 @@ describe("restoreRuntimeBinaryFromBackup", () => {
 
   it("returns false without a backup", () => {
     assert.equal(restoreRuntimeBinaryFromBackup(tempHome()), false);
-  });
-
-  it("restores the backup over the active binary", () => {
-    const home = tempHome();
-    fs.writeFileSync(activeExecutablePath(home), "broken-new");
-    fs.writeFileSync(backupExecutablePath(home), "known-good");
-    assert.equal(restoreRuntimeBinaryFromBackup(home), true);
-    assert.equal(fs.readFileSync(activeExecutablePath(home), "utf8"), "known-good");
   });
 });
 

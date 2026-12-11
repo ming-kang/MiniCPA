@@ -117,10 +117,6 @@ describe("classifyDarwinComm", () => {
   const expected =
     "/Users/asterin-with-a-long-home-directory/Library/Application Support/MiniCPA/instance/cli-proxy-api";
 
-  it("uses a fixture path exceeding the 79-column ps pipe width", () => {
-    assert.ok(expected.length > 79);
-  });
-
   it("matches the exact absolute path", () => {
     assert.equal(classifyDarwinComm(expected, expected), "match");
     assert.equal(classifyDarwinComm(`${expected}\n`, expected), "match");

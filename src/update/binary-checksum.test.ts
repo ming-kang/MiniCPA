@@ -71,10 +71,8 @@ describe("verifyArchiveChecksum", () => {
   });
 
   it("verifies unconditionally: there is no in-function bypass", async () => {
-    // Regression: verifyArchiveChecksum must expose exactly three parameters so
-    // the only way to skip SHA-256 verification stays the audited `--insecure`
-    // branch in updateBinary (which prints a warning). Any extra options
-    // argument would be a second, silent way to disable integrity checking.
+    // Only the audited `--insecure` branch in updateBinary may skip verification;
+    // an extra options parameter here would be a silent bypass.
     assert.equal(verifyArchiveChecksum.length, 3);
 
     const archiveName = "CLIProxyAPI_7.0.0_windows_amd64.zip";

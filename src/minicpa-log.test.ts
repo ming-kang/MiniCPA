@@ -78,7 +78,6 @@ describe("recordMiniCpaEvent / readLastMiniCpaEvent", () => {
       `${formatMiniCpaEvent({ at: "2026-08-26T00:00:00.000Z", level: "error", message: "start failed: boom" })}\ntruncated residue\n`,
     );
 
-    // The trailing line is not a record, so the real one behind it still counts.
     assert.equal(readLastMiniCpaEvent(home)?.message, "start failed: boom");
   });
 

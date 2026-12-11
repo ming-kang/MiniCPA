@@ -36,7 +36,6 @@ const originalApiUrl = process.env.MINICPA_API_URL;
 const originalExitCode = process.exitCode;
 const temps: string[] = [];
 
-/** Point every app-root lookup at a throwaway directory. */
 function useTempRoot(): string {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "minicpa-lifecycle-cmd-"));
   temps.push(base);
@@ -48,7 +47,6 @@ function useTempRoot(): string {
   return base;
 }
 
-/** Prepare an opaque native config and an explicit MiniCPA connection target. */
 function writeHomeForBase(baseUrl: string): string {
   const home = resolveCpaHome();
   ensureDir(home);
@@ -57,7 +55,6 @@ function writeHomeForBase(baseUrl: string): string {
   return home;
 }
 
-/** Recursive `relative/path=content` listing used to prove a home was untouched. */
 function snapshotHome(root: string): string[] {
   const entries: string[] = [];
   const walk = (dir: string, prefix: string): void => {
@@ -183,7 +180,6 @@ describe("runRestart", () => {
     });
     const home = writeHomeForBase(closedBase);
     recordMiniCpaEvent(home, "error", "start failed: port in use");
-    // No PID record: stop is a no-op; with no binary the start itself fails and records it.
     await assert.rejects(() => runRestart({ noWait: true }), /binary not found/);
     assert.match(readLastMiniCpaEvent(home)?.message ?? "", /^start failed: CLIProxyAPI binary/);
   });
@@ -408,7 +404,6 @@ describe("formatLocalTime", () => {
   });
 });
 
-/** Run `cpa status` with a fixed autostart state and return its output. */
 async function status(
   autostart: () => Promise<AutostartState> = async () => "off",
 ): Promise<{ stdout: string[]; stderr: string[] }> {
@@ -460,7 +455,6 @@ describe("runStatus", () => {
       closedBase = baseUrl;
     });
     const home = writeHomeForBase(closedBase);
-    // Crash residue from an interrupted update: only the rollback binary is left.
     fs.writeFileSync(backupExecutablePath(home), "rollback-binary");
     // A record for a live process makes the status lookup resolve the executable
     // before it can decide whether the PID really is the managed CPA.
@@ -521,8 +515,6 @@ describe("runStatus", () => {
         const gate = new Promise<AutostartState>((resolve) => {
           release = () => resolve("off");
         });
-        // A serial probe order would deadlock here: the HTTP probe could never fire
-        // while the autostart gate stays closed.
         const pending = captureConsole(() =>
           runStatus("0.4.3", { inspectAutostartState: () => gate }),
         );
@@ -610,7 +602,6 @@ describe("runStatus", () => {
 });
 
 describe("runTui", () => {
-  /** A live-looking process record, so the run reaches the executable lookup. */
   function fakeRunning(exe: string): RunningInfo {
     return { pid: process.pid, exe, startedAt: new Date().toISOString() };
   }

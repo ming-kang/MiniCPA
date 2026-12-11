@@ -187,7 +187,6 @@ describe("withMiniCpaLock", () => {
     child.kill("SIGKILL");
     await new Promise<void>((resolve) => child.once("exit", () => resolve()));
 
-    // Dead holder → lease crash-released by OS → acquisition succeeds.
     let ran = false;
     await withMiniCpaLock("update", async () => {
       ran = true;

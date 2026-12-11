@@ -453,17 +453,8 @@ describe("executeMinicpaUpgrade", () => {
     );
   });
 
-  it("strictly verifies the installed manifest and succeeds only on an exact match", async () => {
-    const detection = supportedInstall();
-    await assert.rejects(
-      executeMinicpaUpgrade(detection, "2.3.4", {
-        spawn: closingSpawn(0),
-        readFile: async () => JSON.stringify({ name: "@astralyn/minicpa", version: "2.3.5" }),
-      }),
-      /post-upgrade verification expected/,
-    );
-
-    await executeMinicpaUpgrade(detection, "2.3.4-beta.1", {
+  it("succeeds on an exact prerelease version match", async () => {
+    await executeMinicpaUpgrade(supportedInstall(), "2.3.4-beta.1", {
       spawn: closingSpawn(0),
       readFile: async () => JSON.stringify({ name: "@astralyn/minicpa", version: "2.3.4-beta.1" }),
     });

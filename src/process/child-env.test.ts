@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { STRIPPED_ENV_KEYS, buildCredentialSafeChildEnv } from "./child-env.js";
 
-/** `GITHUB_TOKEN` -> `GiThUb_ToKeN`, so a case-folding regression is caught. */
 function mixedCase(key: string): string {
   return [...key].map((ch, i) => (i % 2 === 0 ? ch.toUpperCase() : ch.toLowerCase())).join("");
 }

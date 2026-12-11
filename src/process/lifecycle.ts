@@ -73,7 +73,6 @@ export async function inspectRunning(home: string): Promise<RunningInfo | undefi
   return evaluateRunning(home, false);
 }
 
-/** A failed start whose message carries the main.log excerpt; `summary` is one line for the event log. */
 export class StartFailure extends Error {
   readonly summary: string;
 
@@ -275,7 +274,6 @@ async function launchDaemon(home: string, options?: StartOptions): Promise<Start
     try {
       writePidRecord(home, { pid: child.pid, exe, startedAt, startMarker });
     } catch (err) {
-      // Terminate untracked child immediately so it cannot become a leaked daemon without a PID file.
       await killUntrackedChild(child.pid);
       const reason = err instanceof Error ? err.message : String(err);
       throw new Error(

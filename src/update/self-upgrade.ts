@@ -31,9 +31,8 @@ export type SelfUpgradeInstallDependencies = {
   env: NodeJS.ProcessEnv;
 };
 
-// Always an exact `install`: `npm update -g` resolves its own "wanted" version, which
-// can differ from the one fetched (0.x ranges, or a publish in between) and then fails
-// the exact post-install verification.
+// Always an exact `install`: `npm update -g` resolves its own wanted version, which
+// can differ from the fetched one and then fail exact post-install verification.
 function buildNpmInstallArgs(prefix: string, version: string): string[] {
   return [
     "--prefix",

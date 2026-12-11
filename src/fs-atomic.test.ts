@@ -25,7 +25,6 @@ function errnoError(code: string): NodeJS.ErrnoException {
   return err;
 }
 
-/** Replace fs.renameSync for the duration of `run`, always restoring it. */
 function withStubbedRename(stub: typeof fs.renameSync, run: () => void): void {
   const original = fs.renameSync;
   fs.renameSync = stub;

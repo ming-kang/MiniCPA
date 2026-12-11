@@ -437,7 +437,6 @@ describe("downloadToFile", () => {
       {
         "/truncated.bin": (_req, res) => {
           res.statusCode = 200;
-          // Promise far more than we send, then drop the socket mid-body.
           res.setHeader("content-length", "1048576");
           res.write("partial payload", () => {
             res.socket?.destroy();

@@ -57,7 +57,6 @@ function differentComparableStartMarker(marker: string): string {
     : `${marker}:different`;
 }
 
-/** A PID that certainly belongs to no live process (ours, already reaped). */
 async function spawnExitedPid(): Promise<number> {
   const child = spawn(process.execPath, ["-e", ""], { stdio: "ignore", windowsHide: true });
   if (!child.pid) throw new Error("failed to spawn test process");
@@ -71,7 +70,6 @@ async function spawnExitedPid(): Promise<number> {
   return pid;
 }
 
-/** Recursive `relative/path=content` listing used to prove a home was untouched. */
 function snapshotHome(root: string): string[] {
   const entries: string[] = [];
   const walk = (dir: string, prefix: string): void => {
@@ -316,7 +314,6 @@ describe("stopDaemon phases", () => {
 describe("inspectRunning", () => {
   it("never mutates the instance home, unlike resolveRunning", async () => {
     const home = tempHome();
-    // Crash residue: only the rollback binary survived the interrupted update.
     fs.writeFileSync(backupExecutablePath(home), "rollback-binary");
     const pid = spawnLiveChild();
     writePidRecord(home, { pid, exe: "", startedAt: new Date().toISOString() });
@@ -413,7 +410,6 @@ describe("startDaemon", () => {
     const layout = cpaLayout(home);
     fs.writeFileSync(layout.configFile, "port: 8317\n");
     installFakeRuntime(home, path.join(home, "pid-marker"));
-    // Interrupted update: the active binary was renamed aside and never replaced.
     fs.renameSync(activeExecutablePath(home), backupExecutablePath(home));
 
     let started: Awaited<ReturnType<typeof startDaemon>> | undefined;
@@ -447,7 +443,6 @@ describe("startDaemon", () => {
     } catch (error) {
       assert.match(String(error), /exited immediately/);
     }
-    // Without ./logs CPA silently writes to <auth-dir>/logs instead.
     assert.ok(fs.statSync(layout.logsDir).isDirectory());
     assert.deepEqual(fs.readdirSync(layout.logsDir), []);
   });

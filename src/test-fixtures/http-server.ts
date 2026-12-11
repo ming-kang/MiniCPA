@@ -49,10 +49,6 @@ export const TEST_TLS_KEY =
 export const TEST_TLS_CERT =
   "-----BEGIN CERTIFICATE-----\r\nMIIDLDCCAhSgAwIBAgIUdhZQtfRoasstEcYcuYpMaLvdTPgwDQYJKoZIhvcNAQEL\r\nBQAwFDESMBAGA1UEAwwJbG9jYWxob3N0MCAXDTI2MDgyMjE1MzkyNloYDzIxMjYw\r\nNzI5MTUzOTI2WjAUMRIwEAYDVQQDDAlsb2NhbGhvc3QwggEiMA0GCSqGSIb3DQEB\r\nAQUAA4IBDwAwggEKAoIBAQCw9XBfkc60dCR0xqwTVXPNfOLDxmEGxTaoRoMH8z1y\r\nr2vrxIGqzdu5f+1SvScexsaFN/va5hUTuVVM62PZuaaQQlSF21eUKMAiv5NU7J4u\r\nTnTwrlgTZGyDjbYqIQBafy7X2M75zQW9mE5Ou3A7NhO1vcFwjGReWfoJZNt4fdTV\r\nRMuIWcFVe7D3A9iAWND4bz2eTo6akgZkBZYfBILGxb4oA/jQbu8EqZae/+9bPyyl\r\nyLDL5GtIfEoh9JFFp56dmMzZn4InFwSUqcIBEPg7iQnezhoi84D3oCzkDkIgIAOs\r\nVVGfmTL96UxB9KpQQa6yw0YgLO5EbdMsfjz/OyKcKMTVAgMBAAGjdDByMA4GA1Ud\r\nDwEB/wQEAwIFoDATBgNVHSUEDDAKBggrBgEFBQcDATAsBgNVHREEJTAjgglsb2Nh\r\nbGhvc3SHBH8AAAGHEAAAAAAAAAAAAAAAAAAAAAEwHQYDVR0OBBYEFFiQ4OsarWeq\r\nUd6CVlFMP/KDExtkMA0GCSqGSIb3DQEBCwUAA4IBAQAOaSYh7rCmNpy9ORPDFN/x\r\nRk9ewyX63xSog5EEkS+stJ2jzd6vuqpwYjSbFjlhH17tpj+sAlfITYjHUuiL/TIX\r\n5mKQWMU2v2pbuLc7ffQ5rJSmDObjqJikg8V+We02VVpFOtpPySXh976cgy9IYQoS\r\n1IJXe5dlt+LTuHOa+Ey8c17ViM3p2IH4nsh9Yx78RdlBTK5z4tA4cw9M8ZgSNhvN\r\nK3C4jD1tUsqYu4RO26eEG451WbW/V4Yq795ZtKE7CrGtLt3APmTkmSygouLt5y76\r\ng2ymcvO1kiV4orIYBF0A56xk5b+9QIRxB4IoFJwOnSgR60IeOQzCdkdsToG/IU3o\r\n-----END CERTIFICATE-----";
 
-/**
- * Local HTTPS fixture for tests: starts a TLS server on 127.0.0.1:0 using a
- * self-signed certificate, routes by pathname, and always closes in finally.
- */
 export async function withHttpsFixture<T>(
   routes: Record<string, FixtureHandler>,
   fn: (baseUrl: string) => Promise<T>,

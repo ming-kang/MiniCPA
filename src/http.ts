@@ -39,8 +39,6 @@ function createProxyAgent(
   env: NodeJS.ProcessEnv = process.env,
 ): EnvHttpProxyAgent {
   const allProxy = applicableAllProxy(env);
-  // undici's EnvHttpProxyAgent reads HTTP(S)_PROXY / NO_PROXY (any case) itself but
-  // ignores ALL_PROXY entirely, so fill it in as the fallback for both schemes.
   if (!allProxy) return new ProxyAgentClass();
   return new ProxyAgentClass({
     httpProxy: env.http_proxy ?? env.HTTP_PROXY ?? allProxy,

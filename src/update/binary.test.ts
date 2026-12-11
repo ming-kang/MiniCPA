@@ -32,7 +32,6 @@ function stagedExe(home: string, content: string): string {
 
 type DepsOverrides = Partial<BinaryUpdateDeps> & { startFailures?: number };
 
-/** Fake lifecycle deps: never touch real processes. */
 function fakeDeps(overrides?: DepsOverrides): BinaryUpdateDeps & { calls: string[] } {
   const calls: string[] = [];
   let remainingStartFailures = overrides?.startFailures ?? 0;
@@ -58,7 +57,6 @@ function fakeDeps(overrides?: DepsOverrides): BinaryUpdateDeps & { calls: string
   };
 }
 
-/** Local test fixture helper: prepares a real transaction and owns discard in finally. */
 async function runInstallPhase(
   home: string,
   args: {
@@ -350,7 +348,6 @@ describe("installBinaryPhase", () => {
 
   it("never records a version when the backup is missing after a failure", async () => {
     const home = tempHome();
-    // No pre-existing binary: install creates no .bak, so rollback has nothing.
     writeInstallState(home, { runtimeVersion: "1.0.0" });
     const deps = fakeDeps({ startFailures: 2 });
 
@@ -380,7 +377,6 @@ describe("installBinaryPhase", () => {
 
   it("restarts CPA and keeps the recorded version when the binary never got replaced", async () => {
     const home = tempHome();
-    // Steady state: an intact binary and NO .bak (cleared after the last update).
     fs.writeFileSync(activeExecutablePath(home), "old-binary");
     writeInstallState(home, { runtimeVersion: "7.2.65" });
     const deps = fakeDeps();
@@ -413,7 +409,7 @@ describe("installBinaryPhase", () => {
         (err: unknown) => {
           assert.ok(err instanceof BinaryUpdateError);
           assert.equal(err.previousRestarted, true);
-          // The untouched executable is still on disk, so recovery restarted it in place.
+          // Restarted in place, not restored from backup.
           assert.doesNotMatch(err.message, /could be restored/);
           assert.match(err.message, /existing CLIProxyAPI version was restarted/i);
           assert.match(err.message, /still locked/);
@@ -424,12 +420,9 @@ describe("installBinaryPhase", () => {
       fs.renameSync = originalRename;
     }
 
-    // A transient file lock must not leave CPA stopped…
     assert.ok(deps.calls.includes("start"));
-    // …must not touch the binary…
     assert.equal(fs.readFileSync(activeExecutablePath(home), "utf8"), "old-binary");
     assert.equal(fs.existsSync(backupExecutablePath(home)), false);
-    // …and must not wipe the version that binary really is.
     assert.equal(readInstallState(home).runtimeVersion, "7.2.65");
   });
 
@@ -474,7 +467,6 @@ describe("installBinaryPhase", () => {
 
   it("reports a missing backup when a pre-replace failure finds no binary at all", async () => {
     const home = tempHome();
-    // No binary on disk and no .bak: nothing to restart, message must say so.
     writeInstallState(home, { runtimeVersion: "7.2.65" });
     const deps = fakeDeps();
 

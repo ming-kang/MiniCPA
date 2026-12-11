@@ -29,7 +29,6 @@ it("falls back to the next shell only when the shell cannot start", async () => 
   assert.equal(result.code, 3, "a failing script is reported, not retried");
   assert.deepEqual(shells, ["pwsh.exe", "powershell.exe"]);
 
-  // The shell that started is remembered for the next call.
   const next: string[] = [];
   await runPowerShell("exit 0", { timeoutMs: 1000 }, async (command) => {
     next.push(command);

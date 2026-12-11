@@ -20,7 +20,6 @@ afterEach(() => {
   }
 });
 
-/** Run the CLI in-source with an isolated MiniCPA root. */
 function runCli(
   args: string[],
   extraEnv: NodeJS.ProcessEnv = {},

@@ -49,7 +49,6 @@ export async function runAuto(
 
   let state: AutostartState;
   if (options.mode === undefined) {
-    // Read-only: showing the state must never change the registration.
     state = await inspect();
   } else {
     const enabled = options.mode === "on";

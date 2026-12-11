@@ -1,10 +1,5 @@
 #!/usr/bin/env node
 
-// Release helpers shared by maintainers and .github/workflows/publish.yml:
-//   prepare <version>  bump package.json/package-lock.json and date the Unreleased notes
-//   verify <version>   check that the package files and CHANGELOG.md describe <version>
-//   notes <version>    print the GitHub Release body for <version>
-
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 
@@ -35,7 +30,6 @@ function isNewer(version, current) {
   return false;
 }
 
-/** The notes between `## [version] - date` and the next release heading. */
 function releaseSection(changelog, version) {
   const lines = changelog.split("\n");
   const start = lines.findIndex((line) => line.startsWith(`## [${version}] - `));

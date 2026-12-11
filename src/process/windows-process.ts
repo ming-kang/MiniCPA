@@ -10,11 +10,6 @@ const PROBE_BUDGET_MS = 10_000;
 const POWERSHELL_EXECUTABLES = ["pwsh.exe", "powershell.exe"] as const;
 let preferredShell: (typeof POWERSHELL_EXECUTABLES)[number] = "pwsh.exe";
 
-/**
- * Runs one `-Command` script with the first PowerShell that can be started. Only a
- * failure to start the shell moves on to the next one; a script that runs and fails
- * is reported as is. Every attempt shares one deadline.
- */
 export async function runPowerShell(
   script: string,
   options: { timeoutMs: number; env?: NodeJS.ProcessEnv },

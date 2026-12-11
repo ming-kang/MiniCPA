@@ -1,6 +1,6 @@
 # MiniCPA Design Notes
 
-These guides record what reading the code cannot tell you: why MiniCPA is designed the way it is, which alternatives were rejected, what risks remain, and which properties are deliberate contracts. They intentionally do not describe mechanisms, file layouts, or protocols — `src/` is the reference for those.
+These guides record what reading the code cannot tell you: why MiniCPA is designed the way it is, which alternatives were rejected, what risks remain, and which properties are deliberate contracts. `src/` remains the reference for mechanisms, file layouts, and protocols.
 
 - **[Concurrency & lease design](concurrency.md)** — why mutual exclusion is kernel-owned rather than lockfile-based, why there are two lease scopes, and what availability risks remain.
 - **[Update pipeline design](update-pipeline.md)** — why updates split into a non-downtime preparation phase and a brief atomic commit, and which invariants make rollback safe.

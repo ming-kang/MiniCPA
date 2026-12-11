@@ -48,9 +48,7 @@ afterEach(() => {
 });
 
 describe("Windows autostart", () => {
-  // Registry facts the inspect script would report. The launcher is a real file
-  // on disk (Node reads it directly), so it is not simulated here; the verdict
-  // is derived in TypeScript and covered on every platform.
+  // Registry is simulated; the launcher is a real file Node reads directly.
   type WindowsScenario = {
     runValue?: string;
     approvalByte?: number;
@@ -76,7 +74,6 @@ describe("Windows autostart", () => {
     const vbsPath = path.join(root, "AppData", "Local", "MiniCPA", "minicpa-autostart.vbs");
     const launcherCommand = `"${wscriptPath}" "${vbsPath}"`;
 
-    /** Put the launcher on disk exactly as writeWindowsLauncher would, or remove it. */
     function putLauncher(contents: string | undefined): void {
       if (contents === undefined) {
         fs.rmSync(vbsPath, { force: true });
@@ -92,11 +89,8 @@ describe("Windows autostart", () => {
       calls.push({ command, args });
       const mode = options?.env?.MINICPA_AUTOSTART_MODE;
       if (mode !== undefined) {
-        // The set script must clear StartupApproved in the same pass.
         assert.ok(args.at(-1)?.includes("StartupApproved"));
         assert.ok(args.at(-1)?.includes("DeleteValue"));
-        // Only the registry is simulated: setWindowsAutostart writes and
-        // removes the real launcher file itself.
         scenario = {
           runValue: mode === "on" ? options?.env?.MINICPA_AUTOSTART_EXPECTED : undefined,
           approvalByte: undefined,
@@ -104,7 +98,6 @@ describe("Windows autostart", () => {
         return { code: 0, stdout: "", stderr: "" };
       }
 
-      // Inspection reads the registry only; it passes no launcher details.
       assert.equal(options?.env?.MINICPA_AUTOSTART_EXPECTED, undefined);
       return { code: 0, stdout: factsJson(scenario), stderr: "" };
     };
@@ -117,10 +110,8 @@ describe("Windows autostart", () => {
       runCommand,
     };
 
-    // Verdict precedence is off -> stale -> disabled -> on: a registration that
-    // diverges from what MiniCPA generates would not start MiniCPA even if the
-    // user re-enabled it, so staleness outranks the OS disable bit. Both are
-    // repaired by the same `cpa auto`.
+    // Stale outranks disabled: a divergent registration would not start MiniCPA
+    // even if re-enabled, and `cpa auto` repairs both.
     for (const [name, reported, launcher, expectedState] of [
       ["no Run value", {}, undefined, "off"],
       [
@@ -350,8 +341,7 @@ describe("Windows autostart", () => {
       /Failed to inspect autostart: access denied/,
     );
 
-    // A zero exit with an unusable payload must surface as an inspect failure
-    // rather than a raw decoding TypeError from deep inside the verdict.
+    // Unusable payloads must surface as inspect failures, not raw decoding errors.
     for (const stdout of ['{"run":123}', '{"run":"eA==","approval":{}}', "not json", "[]"]) {
       await assert.rejects(
         () =>
@@ -470,7 +460,6 @@ describe("macOS autostart", () => {
       launchAgentContents(nodePath, cliPath),
     );
 
-    // An intact plist, so every verdict below comes from the launchctl output.
     for (const [name, value, expected] of [
       ["legacy true", '"com.astralyn.minicpa" => true', "disabled"],
       ["spelled disabled", '"com.astralyn.minicpa" => disabled', "disabled"],
@@ -480,7 +469,6 @@ describe("macOS autostart", () => {
       // No override recorded for this label is the normal enabled state; reading
       // it as disabled would report every healthy Mac as disabled.
       ["only other services", '"com.apple.something" => true', "on"],
-      // Fail closed: an unrecognized value must not be mistaken for enabled.
       ["unknown rendering", '"com.astralyn.minicpa" => suppressed', "disabled"],
     ] as const) {
       const state = await inspectAutostartState({
@@ -741,8 +729,8 @@ describe("lingerHint", () => {
   });
 
   it("hints when linger is off or undeterminable", async () => {
-    // Anything short of a confirmed Linger=yes hints: on a headless box silence
-    // would hide the gap this note exists to surface.
+    // Anything short of confirmed Linger=yes hints, so a headless box does not
+    // silently miss startup.
     const outcomes: Array<[string, CommandResult]> = [
       ["linger off", { code: 0, stdout: "Linger=no\n", stderr: "" }],
       ["nonzero exit", { code: 1, stdout: "", stderr: "No user 1000 known" }],
@@ -770,12 +758,8 @@ describe("lingerHint", () => {
 });
 
 describe("real platform inspection", () => {
-  // The Windows registry script is the only embedded foreign-language code here
-  // and every other test injects a fake runCommand, so nothing else executes it.
-  // macOS/Linux return "off" before ever reaching launchctl/systemctl when no
-  // plist/unit exists, so a bare call there would smoke-test nothing (Linux CI
-  // also has no user D-Bus session, so `systemctl --user` fails and the test
-  // would go intermittently red).
+  // Only Windows has an embedded script no fake runCommand executes; macOS/Linux
+  // short-circuit to "off" without a file, and Linux CI has no user D-Bus session.
   it("reads a real autostart state through the Windows registry script", {
     skip: process.platform !== "win32",
   }, async () => {
@@ -783,11 +767,8 @@ describe("real platform inspection", () => {
     assert.ok(["on", "off", "stale", "disabled"].includes(state));
   });
 
-  // Pins the contract between the embedded script and the TypeScript that reads
-  // it. isWindowsRegistryFacts already rejects a renamed field (an absent `run`
-  // is neither null nor a string), so this covers the drift a shape guard cannot
-  // see: an extra field, or a value the script stopped base64-encoding. Reads
-  // only; never writes the registry.
+  // Pins the script/TS contract beyond the shape guard: no extra fields, values stay
+  // base64. Read-only; never writes the registry.
   it("reports exactly the registry fields TypeScript reads", {
     skip: process.platform !== "win32",
   }, async () => {
@@ -813,14 +794,12 @@ describe("real platform inspection", () => {
     for (const [field, value] of Object.entries(entries)) {
       assert.ok(value === null || typeof value === "string", `${field} must be null or base64`);
       if (typeof value === "string") {
-        // Round-trips as base64, so the script encoded it the way TS decodes it.
         assert.equal(Buffer.from(value, "base64").toString("base64"), value, field);
       }
     }
   });
 
-  // Optional: kept only while macos-latest runners expose the GUI domain to
-  // `launchctl print-disabled gui/<uid>`; drop this test if it fails there.
+  // Optional: drop if macOS CI stops exposing the GUI domain to `launchctl print-disabled`.
   it("reads a real autostart state through a matching LaunchAgent plist", {
     skip: process.platform !== "darwin",
   }, async () => {

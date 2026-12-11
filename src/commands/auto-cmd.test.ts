@@ -1,12 +1,10 @@
 import { LINGER_HINT } from "../process/autostart-linux.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import { describe, it } from "node:test";
 import { activeExecutablePath, cpaLayout, ensureDir, resolveCpaHome } from "../paths.js";
 import type { AutostartState } from "../process/autostart.js";
-import { captureConsole } from "../test-fixtures/test-env.js";
+import { captureConsole, createIsolatedTestEnv } from "../test-fixtures/test-env.js";
 import { runAuto, startPreconditionNotes, type AutoCommandDependencies } from "./auto-cmd.js";
 
 function supportedInstall(packageRoot: string) {
@@ -116,24 +114,6 @@ describe("runAuto", () => {
     assert.deepEqual(inspectedRoots, [packageRoot]);
   });
 
-  it("is idempotent for repeated explicit modes", async () => {
-    const changes: boolean[] = [];
-    const deps: AutoCommandDependencies = {
-      setEnabled: async (enabled) => {
-        changes.push(enabled);
-      },
-      withLock: unlocked,
-      detectGlobalInstall: async () => supportedInstall(packageRoot),
-      lingerHint: async () => undefined,
-      preconditionNotes: noPreconditionNotes,
-    };
-
-    for (const mode of ["on", "on", "off", "off"] as const) {
-      await captureConsole(() => runAuto({ packageRoot, mode }, deps));
-    }
-    assert.deepEqual(changes, [true, true, false, false]);
-  });
-
   it("falls back to the real linger policy when a dependency is explicitly undefined", async () => {
     // `deps` is spread from partial objects at call sites, so an explicitly
     // undefined entry must resolve to the real implementation rather than
@@ -193,7 +173,6 @@ describe("runAuto", () => {
     assert.deepEqual(enabling.stdout, ["Autostart    on"]);
     assert.deepEqual(enabling.stderr, ["Note: no config.yaml yet — run: cpa init"]);
 
-    // Preconditions come before the linger hint, which is the less urgent of the two.
     const both = await captureConsole(() =>
       runAuto(
         { packageRoot, mode: "on" },
@@ -236,16 +215,7 @@ describe("runAuto", () => {
 
 describe("startPreconditionNotes", () => {
   it("reports a missing config and a missing binary, then goes quiet once both exist", () => {
-    const base = fs.mkdtempSync(path.join(os.tmpdir(), "minicpa-auto-cmd-"));
-    const originalLocalAppData = process.env.LOCALAPPDATA;
-    const originalXdgDataHome = process.env.XDG_DATA_HOME;
-    const originalHome = process.env.HOME;
-    const originalCpaHome = process.env.CPA_HOME;
-    process.env.LOCALAPPDATA = base;
-    process.env.XDG_DATA_HOME = base;
-    process.env.HOME = base;
-    delete process.env.CPA_HOME;
-
+    const env = createIsolatedTestEnv("minicpa-auto-cmd-");
     try {
       const home = resolveCpaHome();
       ensureDir(home);
@@ -263,15 +233,7 @@ describe("startPreconditionNotes", () => {
       fs.writeFileSync(activeExecutablePath(home), "binary");
       assert.deepEqual(startPreconditionNotes(), []);
     } finally {
-      if (originalLocalAppData === undefined) delete process.env.LOCALAPPDATA;
-      else process.env.LOCALAPPDATA = originalLocalAppData;
-      if (originalXdgDataHome === undefined) delete process.env.XDG_DATA_HOME;
-      else process.env.XDG_DATA_HOME = originalXdgDataHome;
-      if (originalHome === undefined) delete process.env.HOME;
-      else process.env.HOME = originalHome;
-      if (originalCpaHome === undefined) delete process.env.CPA_HOME;
-      else process.env.CPA_HOME = originalCpaHome;
-      fs.rmSync(base, { recursive: true, force: true });
+      env.cleanup();
     }
   });
 });

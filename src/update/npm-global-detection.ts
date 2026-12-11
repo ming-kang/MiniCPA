@@ -336,9 +336,8 @@ export async function detectNpmGlobalInstall(
         "npm link, symlink, and junction installations are unsupported.",
       );
     }
-    // lstat above rejects a link/junction at the package entry itself. Do not compare
-    // this path with realpath: otherwise normal ancestor aliases are misclassified as
-    // npm link installs (`/var` -> `/private/var` on macOS, or Windows 8.3 names).
+    // Don't compare with realpath: ancestor aliases (/var on macOS, Windows 8.3 names)
+    // would look like link installs; lstat above already rejects a linked entry.
     if (
       !(await globalBinTargetsPackage(layout.prefix, expectedPackageRoot, platform, fileSystem))
     ) {

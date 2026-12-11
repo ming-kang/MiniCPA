@@ -101,7 +101,6 @@ async function probeProcessFacts(
   pid: number,
 ): Promise<{ startMarker?: string; identityFacts: IdentityFacts }> {
   if (process.platform === "win32") {
-    // One PowerShell probe yields both facts; probing them separately would double its cost.
     const { startMarker, executable } = await readWindowsProcess(pid);
     return { startMarker, identityFacts: { kind: "executable", executable } };
   }
@@ -143,7 +142,6 @@ export async function readProcessStartMarker(pid: number): Promise<string | unde
       return (await readWindowsProcess(pid)).startMarker;
     }
     if (process.platform === "darwin") {
-      // Pin TZ and LC_ALL: ps lstart formatting is locale and timezone sensitive.
       const result = await runCommand("ps", ["-ww", "-p", String(pid), "-o", "lstart="], {
         timeoutMs: 3_000,
         env: { TZ: "UTC", LC_ALL: "C", LC_TIME: "C" },
